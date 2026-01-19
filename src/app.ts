@@ -37,7 +37,9 @@ app.register(cors, {
     }
 
     // Validar se a origem está na lista permitida
-    if (origin && allowedOrigins.includes(origin)) {
+    const allowed = allowedOrigins;
+
+    if (origin && allowed.includes(origin)) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'), false);
@@ -45,7 +47,7 @@ app.register(cors, {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-requested-with'],
   exposedHeaders: ['Content-Range', 'X-Content-Range'],
   maxAge: 86400 // 24 horas
 });
