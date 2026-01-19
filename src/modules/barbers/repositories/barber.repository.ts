@@ -40,7 +40,7 @@ export class BarberRepository {
     const stats = await Booking.aggregate([
       {
         $match: {
-          barberId: mongoose.Types.ObjectId.createFromHexString(id),
+          barberId: new mongoose.Types.ObjectId(id),
           date: { $gte: monthStart, $lte: monthEnd },
         },
       },

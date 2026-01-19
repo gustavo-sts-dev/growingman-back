@@ -207,7 +207,7 @@ class BookingService {
         const matchStage = {};
         // Rule 1: Ordinary barbers can only see customers who have booked with them
         if (user && user.role !== 'admin') {
-            matchStage.barberId = mongoose_1.default.Types.ObjectId.createFromHexString(user.id);
+            matchStage.barberId = new mongoose_1.default.Types.ObjectId(user.id);
         }
         if (search) {
             const regex = new RegExp(search, 'i');
