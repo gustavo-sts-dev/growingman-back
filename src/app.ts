@@ -15,6 +15,7 @@ import { dashboardRoutes } from './modules/dashboard/routes';
 import { auditLogRoutes } from './modules/audit-logs/routes';
 import { errorHandler } from './shared/errors/errorHandler';
 import { authPlugin } from './shared/plugins/auth';
+import { authorizationPlugin } from './shared/plugins/authorization';
 import { setupRateLimit } from './config/rate-limit';
 
 export const app = fastify().withTypeProvider<ZodTypeProvider>();
@@ -90,6 +91,7 @@ app.register(import('@fastify/cookie'), {
 });
 
 app.register(authPlugin);
+app.register(authorizationPlugin);
 
 // Rate Limiting
 app.register(setupRateLimit);

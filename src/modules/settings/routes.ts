@@ -24,9 +24,10 @@ export async function settingRoutes(app: FastifyInstance) {
     }, settingController.getByKey);
 
     protectedRoutes.put('/', {
+      onRequest: [app.authorize(['admin'])],
       schema: {
         tags: ['Settings'],
-        summary: 'Update or create a setting',
+        summary: 'Update or create a setting (Admin only)',
         body: updateSettingSchema,
         security: [{ bearerAuth: [] }]
       }
