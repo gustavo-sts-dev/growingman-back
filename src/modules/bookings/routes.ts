@@ -7,6 +7,12 @@ import z from 'zod';
 export async function bookingRoutes(app: FastifyInstance) {
   // Public Routes (Booking Page)
   app.withTypeProvider<ZodTypeProvider>().post('/', {
+    config: {
+      rateLimit: {
+        max: 10,
+        timeWindow: '1 hour'
+      }
+    },
     schema: {
       tags: ['Bookings'],
       summary: 'Create a new booking',

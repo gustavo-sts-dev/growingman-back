@@ -5,6 +5,12 @@ import { loginSchema, loginResponseSchema, refreshTokenSchema, refreshResponseSc
 
 export async function authRoutes(app: FastifyInstance) {
   app.withTypeProvider<ZodTypeProvider>().post('/login', {
+    config: {
+      rateLimit: {
+        max: 5,
+        timeWindow: '15 minutes'
+      }
+    },
     schema: {
       tags: ['Auth'],
       summary: 'User login',
@@ -36,6 +42,12 @@ export async function authRoutes(app: FastifyInstance) {
   }, authController.logout);
 
   app.withTypeProvider<ZodTypeProvider>().post('/register', {
+    config: {
+      rateLimit: {
+        max: 3,
+        timeWindow: '1 hour'
+      }
+    },
     schema: {
       tags: ['Auth'],
       summary: 'Register new barber',
@@ -58,6 +70,12 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.withTypeProvider<ZodTypeProvider>().post('/change-password', {
     onRequest: [app.authenticate],
+    config: {
+      rateLimit: {
+        max: 3,
+        timeWindow: '1 hour'
+      }
+    },
     schema: {
       tags: ['Auth'],
       summary: 'Change password',

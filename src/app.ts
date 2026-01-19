@@ -15,6 +15,7 @@ import { dashboardRoutes } from './modules/dashboard/routes';
 import { auditLogRoutes } from './modules/audit-logs/routes';
 import { errorHandler } from './shared/errors/errorHandler';
 import { authPlugin } from './shared/plugins/auth';
+import { setupRateLimit } from './config/rate-limit';
 
 export const app = fastify().withTypeProvider<ZodTypeProvider>();
 
@@ -23,12 +24,60 @@ app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
 
 // Plugins
+// CORS - Configuração segura com validação de origem
+const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim());
+
 app.register(cors, {
-  origin: env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim()), // Allow origins from env
-  credentials: true
+  origin: (origin, callback) => {
+    // Permitir requisições sem origin (como Postman, curl, etc) apenas em desenvolvimento
+    if (!origin && env.NODE_ENV === 'development') {
+      callback(null, true);
+      return;
+    }
+
+    // Validar se a origem está na lista permitida
+    if (origin && allowedOrigins.includes(origin)) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'), false);
+    }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  exposedHeaders: ['Content-Range', 'X-Content-Range'],
+  maxAge: 86400 // 24 horas
 });
 
-app.register(helmet);
+// Helmet - Segurança com CSP
+app.register(helmet, {
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      scriptSrc: ["'self'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+      connectSrc: ["'self'"],
+      fontSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      mediaSrc: ["'self'"],
+      frameSrc: ["'none'"],
+    },
+  },
+  crossOriginEmbedderPolicy: false, // Desabilitar para permitir recursos externos
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+  hsts: {
+    maxAge: 31536000, // 1 ano
+    includeSubDomains: true,
+    preload: true
+  },
+  noSniff: true,
+  xssFilter: true,
+  hidePoweredBy: true,
+  frameguard: {
+    action: 'deny'
+  }
+});
 
 app.register(import('@fastify/jwt'), {
   secret: env.JWT_SECRET,
@@ -41,6 +90,9 @@ app.register(import('@fastify/cookie'), {
 });
 
 app.register(authPlugin);
+
+// Rate Limiting
+app.register(setupRateLimit);
 
 if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {
