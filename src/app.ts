@@ -42,29 +42,31 @@ app.register(import('@fastify/cookie'), {
 
 app.register(authPlugin);
 
-app.register(fastifySwagger, {
-  openapi: {
-    info: {
-      title: 'Icon Barbearia API',
-      description: 'API documentation for Icon Barbearia',
-      version: '1.0.0',
-    },
-    components: {
-      securitySchemes: {
-        bearerAuth: {
-          type: 'http',
-          scheme: 'bearer',
-          bearerFormat: 'JWT',
+if (env.NODE_ENV !== 'production') {
+  app.register(fastifySwagger, {
+    openapi: {
+      info: {
+        title: 'Icon Barbearia API',
+        description: 'API documentation for Icon Barbearia',
+        version: '1.0.0',
+      },
+      components: {
+        securitySchemes: {
+          bearerAuth: {
+            type: 'http',
+            scheme: 'bearer',
+            bearerFormat: 'JWT',
+          },
         },
       },
     },
-  },
-  // transform: jsonSchemaTransform,
-});
+    transform: jsonSchemaTransform, // Ensure this is enabled for Zod integration if needed, usually passed here
+  });
 
-app.register(fastifySwaggerUi, {
-  routePrefix: '/docs',
-});
+  app.register(fastifySwaggerUi, {
+    routePrefix: '/docs',
+  });
+}
 
 // Routes
 app.register(authRoutes, { prefix: '/api/auth' });
