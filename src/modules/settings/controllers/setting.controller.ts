@@ -10,14 +10,14 @@ export class SettingController {
     return reply.send(result);
   }
 
-  async getByKey(req: FastifyRequest<{ Params: z.infer<typeof settingKeyParamSchema> }>, reply: FastifyReply) {
-    const { key } = req.params;
+  async getByKey(req: FastifyRequest, reply: FastifyReply) {
+    const { key } = req.params as z.infer<typeof settingKeyParamSchema>;
     const result = await settingService.getSetting(key);
     return reply.send(result);
   }
 
-  async update(req: FastifyRequest<{ Body: z.infer<typeof updateSettingSchema> }>, reply: FastifyReply) {
-    const { key, value, description } = req.body;
+  async update(req: FastifyRequest, reply: FastifyReply) {
+    const { key, value, description } = req.body as z.infer<typeof updateSettingSchema>;
     // Assume auth gives us user
     const currentUserId = (req.user as any).id;
 

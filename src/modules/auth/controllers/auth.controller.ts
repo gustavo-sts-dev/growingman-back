@@ -2,12 +2,8 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { AuthService } from '../services/auth.service';
 import { loginSchema, registerSchema, changePasswordSchema } from '../schemas/auth.schema';
 import { z } from 'zod';
-import { ZodTypeProvider } from 'fastify-type-provider-zod';
 
 import { env } from '../../../config/env';
-
-// Helper type to make requests compatible with ZodTypeProvider
-type AuthRequest<T = {}> = FastifyRequest<T, any, any, any, ZodTypeProvider>;
 
 export class AuthController {
   private setCookies(reply: FastifyReply, accessToken: string, refreshToken: string) {
@@ -27,7 +23,7 @@ export class AuthController {
     });
   }
 
-  login = async (req: AuthRequest<{ Body: z.infer<typeof loginSchema> }>, reply: FastifyReply) => {
+  login = async (req: FastifyRequest<{ Body: z.infer<typeof loginSchema> }>, reply: FastifyReply) => {
     try {
       console.log('🔐 Login attempt:', { email: req.body.email });
 
@@ -36,7 +32,7 @@ export class AuthController {
       const ipAddress = req.ip;
 
       console.log('📝 Calling authService.login...');
-      const result = await authService.login(req.body, userAgent, ipAddress);
+      const result = await authService.login(req.body as z.infer<typeof loginSchema>, userAgent, ipAddress);
 
       console.log('✅ Login successful, setting cookies...');
       this.setCookies(reply, result.token, result.refreshToken);
@@ -51,12 +47,12 @@ export class AuthController {
     }
   }
 
-  register = async (req: AuthRequest<{ Body: z.infer<typeof registerSchema> }>, reply: FastifyReply) => {
+  register = async (req: FastifyRequest<{ Body: z.infer<typeof registerSchema> }>, reply: FastifyReply) => {
     const authService = new AuthService(req.server);
     const userAgent = req.headers['user-agent'] || 'Unknown';
     const ipAddress = req.ip;
 
-    const result = await authService.register(req.body, userAgent, ipAddress);
+    const result = await authService.register(req.body as z.infer<typeof registerSchema>, userAgent, ipAddress);
 
     this.setCookies(reply, result.accessToken, result.refreshToken);
 
@@ -65,7 +61,7 @@ export class AuthController {
     });
   }
 
-  refresh = async (req: AuthRequest<{ Body: { refreshToken?: string } }>, reply: FastifyReply) => {
+  refresh = async (req: FastifyRequest<{ Body: { refreshToken?: string } }>, reply: FastifyReply) => {
     const authService = new AuthService(req.server);
     // Try body first, then cookie (legacy support removed? stick to cookie usually if cookie-only)
     // If we go strict cookie-only, we should really just look at cookie.
@@ -78,7 +74,7 @@ export class AuthController {
       // Fallback to body just in case of non-browser client? Or strict? 
       // "sem opção de enviar token via header". Doesn't forbid body strictly but context implies cookies.
       // Let's check body too to be safe for API clients, but standard flow uses cookie.
-      refreshToken = req.body.refreshToken;
+      refreshToken = (req.body as any)?.refreshToken;
     }
 
     if (!refreshToken) {
@@ -94,7 +90,7 @@ export class AuthController {
     return reply.send({ message: 'Token refreshed' });
   }
 
-  logout = async (req: AuthRequest, reply: FastifyReply) => {
+  logout = async (req: FastifyRequest, reply: FastifyReply) => {
     const authService = new AuthService(req.server);
     const token = req.cookies.accessToken;
     if (token) {
@@ -105,22 +101,22 @@ export class AuthController {
     return reply.code(204).send();
   }
 
-  checkAdminExists = async (req: AuthRequest, reply: FastifyReply) => {
+  checkAdminExists = async (req: FastifyRequest, reply: FastifyReply) => {
     const authService = new AuthService(req.server);
     const result = await authService.checkAdminExists();
     return reply.send(result);
   }
 
-  changePassword = async (req: AuthRequest<{ Body: z.infer<typeof changePasswordSchema> }>, reply: FastifyReply) => {
+  changePassword = async (req: FastifyRequest, reply: FastifyReply) => {
     const authService = new AuthService(req.server);
     const userId = (req.user as any).id;
-    const { currentPassword, newPassword } = req.body;
+    const { currentPassword, newPassword } = req.body as z.infer<typeof changePasswordSchema>;
 
     await authService.changePassword(userId, currentPassword, newPassword);
     return reply.send({ message: 'Password updated' });
   }
 
-  me = async (req: AuthRequest, reply: FastifyReply) => {
+  me = async (req: FastifyRequest, reply: FastifyReply) => {
     return reply.send(req.user);
   }
 }

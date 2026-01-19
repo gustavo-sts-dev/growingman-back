@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { barberRepository } from '../../barbers/repositories/barber.repository';
+import { Barber } from '../../barbers/models/barber.model';
 import { RefreshToken, BlacklistedToken } from '../models/token.model';
 import { AppError } from '../../../shared/errors/AppError';
 import { z } from 'zod';
@@ -150,14 +151,15 @@ export class AuthService {
   }
 
   async changePassword(userId: string, current: string, newer: string) {
-    const barber = await barberRepository.findById(userId);
-    if (!barber) throw new AppError('User not found', 404);
+    // Get the full Mongoose document with password
+    const barberDoc = await Barber.findById(userId);
+    if (!barberDoc) throw new AppError('User not found', 404);
 
-    const isValid = await barber.comparePassword(current);
+    const isValid = await barberDoc.comparePassword(current);
     if (!isValid) throw new AppError('Invalid current password', 401);
 
-    barber.password = newer; // Will be hashed by pre-save
-    await barber.save();
+    barberDoc.password = newer; // Will be hashed by pre-save
+    await barberDoc.save();
   }
 
   // --- Helpers ---

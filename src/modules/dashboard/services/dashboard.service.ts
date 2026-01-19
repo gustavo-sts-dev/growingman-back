@@ -126,8 +126,8 @@ export class DashboardService {
 
       // Handle potential string "undefined" or "null" from frontend query params
       if (barberId && barberId !== "undefined" && barberId !== "null") {
-        if (mongoose.Types.ObjectId.isValid(barberId)) {
-          barberFilterValue = new mongoose.Types.ObjectId(barberId);
+        if (mongoose.isValidObjectId(barberId)) {
+          barberFilterValue = mongoose.Types.ObjectId.createFromHexString(barberId);
         } else {
           barberFilterValue = barberId;
         }
