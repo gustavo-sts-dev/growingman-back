@@ -28,6 +28,8 @@ app.setSerializerCompiler(serializerCompiler);
 // CORS - Configuração segura com validação de origem
 const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim());
 
+console.log('Allowed Origins:', allowedOrigins);
+
 app.register(cors, {
   origin: (origin, callback) => {
     // Permitir requisições sem origin (como ferramentas server-side) APENAS em desenvolvimento
