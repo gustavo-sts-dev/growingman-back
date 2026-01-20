@@ -40,10 +40,13 @@ export function errorHandler(error: FastifyError, request: FastifyRequest, reply
 
   console.error(error); // Log internal server errors
 
+  // Em produção, não vazar detalhes do erro interno
+  const isDev = process.env.NODE_ENV === 'development';
+
   return reply.status(500).send({
     statusCode: 500,
     error: 'Internal Server Error',
-    message: error.message, // EXPOSE REAL ERROR
-    stack: error.stack // EXPOSE STACK TRACE FOR DEBUG
+    message: isDev ? error.message : 'Internal server error',
+    stack: isDev ? error.stack : undefined
   });
 }

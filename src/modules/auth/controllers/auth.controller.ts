@@ -25,19 +25,14 @@ export class AuthController {
 
   login = async (req: FastifyRequest<{ Body: z.infer<typeof loginSchema> }>, reply: FastifyReply) => {
     try {
-      console.log('🔐 Login attempt:', { email: req.body.email });
-
       const authService = new AuthService(req.server);
       const userAgent = req.headers['user-agent'] || 'Unknown';
       const ipAddress = req.ip;
 
-      console.log('📝 Calling authService.login...');
       const result = await authService.login(req.body as z.infer<typeof loginSchema>, userAgent, ipAddress);
 
-      console.log('✅ Login successful, setting cookies...');
       this.setCookies(reply, result.token, result.refreshToken);
 
-      // Return only user info, tokens are in cookies
       return reply.send({
         user: result.user
       });
@@ -63,17 +58,9 @@ export class AuthController {
 
   refresh = async (req: FastifyRequest<{ Body: { refreshToken?: string } }>, reply: FastifyReply) => {
     const authService = new AuthService(req.server);
-    // Try body first, then cookie (legacy support removed? stick to cookie usually if cookie-only)
-    // If we go strict cookie-only, we should really just look at cookie.
     let refreshToken = req.cookies.refreshToken;
 
-    // If user provided body/header manually? Let's favor cookie for strictness, 
-    // but if the user requested 'body' support previously, I should be careful. 
-    // User said "auth system based entirely on cookies". So rely on cookie.
     if (!refreshToken) {
-      // Fallback to body just in case of non-browser client? Or strict? 
-      // "sem opção de enviar token via header". Doesn't forbid body strictly but context implies cookies.
-      // Let's check body too to be safe for API clients, but standard flow uses cookie.
       refreshToken = (req.body as any)?.refreshToken;
     }
 

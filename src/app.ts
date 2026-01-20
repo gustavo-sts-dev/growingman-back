@@ -20,7 +20,6 @@ import { setupRateLimit } from './config/rate-limit';
 
 export const app = fastify().withTypeProvider<ZodTypeProvider>();
 
-// Type Provider Setup
 app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
 
@@ -30,7 +29,6 @@ app.get('/', async () => {
   return { status: 'ok', version: 'debug-v3', env: env.NODE_ENV };
 });
 
-// CORS - Configuração segura via Variáveis de Ambiente
 const allowedOrigins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim()) : [];
 
 app.register(cors, {
@@ -100,11 +98,9 @@ app.register(import('@fastify/cookie'), {
 app.register(authPlugin);
 app.register(authorizationPlugin);
 
-// Rate Limiting
-// Rate Limiting - Disabled for Debug
+// Rate Limiting is not effective in Vercel serverless without Redis
 // app.register(setupRateLimit);
 
-/* Swagger Disabled for Debug
 if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {
     openapi: {
@@ -123,18 +119,14 @@ if (env.NODE_ENV !== 'production') {
         },
       },
     },
-    transform: jsonSchemaTransform, // Ensure this is enabled for Zod integration if needed, usually passed here
-  });
-
+    transform: jsonSchemaTransform,
   });
 
   app.register(fastifySwaggerUi, {
     routePrefix: '/docs',
   });
-} 
-*/
+}
 
-// Routes
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(serviceRoutes, { prefix: '/api/services' });
 app.register(barberRoutes, { prefix: '/api/barbers' });
@@ -144,5 +136,4 @@ app.register(settingRoutes, { prefix: '/api/settings' });
 app.register(dashboardRoutes, { prefix: '/api/dashboard' });
 app.register(auditLogRoutes, { prefix: '/api/audit-logs' });
 
-// Error Handler
 app.setErrorHandler(errorHandler);
