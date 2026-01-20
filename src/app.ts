@@ -26,7 +26,7 @@ app.setSerializerCompiler(serializerCompiler);
 
 app.get('/', async () => {
   console.log('Health check hit!');
-  return { status: 'ok', version: 'debug-v3', env: env.NODE_ENV };
+  return { status: 'ok', version: 'v3', env: env.NODE_ENV };
 });
 
 const allowedOrigins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map((origin: string) => origin.trim()) : [];
