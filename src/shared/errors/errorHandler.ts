@@ -43,6 +43,7 @@ export function errorHandler(error: FastifyError, request: FastifyRequest, reply
   return reply.status(500).send({
     statusCode: 500,
     error: 'Internal Server Error',
-    message: 'Internal server error',
+    message: error.message, // EXPOSE REAL ERROR
+    stack: error.stack // EXPOSE STACK TRACE FOR DEBUG
   });
 }
