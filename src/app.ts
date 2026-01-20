@@ -32,7 +32,12 @@ app.get('/', async () => {
 
 // Plugins
 // CORS - Configuração segura com validação de origem
-const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim());
+const envAllowed = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim()) : [];
+const allowedOrigins = [
+  ...envAllowed,
+  'https://icon-frontend-v2.vercel.app', // URL Principal
+  'https://icon-barbearia.vercel.app'    // URL Alternativa
+];
 
 console.log('Allowed Origins:', allowedOrigins);
 
@@ -44,16 +49,19 @@ app.register(cors, {
         callback(null, true);
         return;
       } else {
-        callback(new Error('Not allowed by CORS'), false);
+        // Em produção, negar requisições sem origem (segurança)
+        // Mas se for o próprio backend chamando a si mesmo (SSR loop), pode ser necessário permitir
+        callback(new Error('Not allowed by CORS (No Origin)'), false);
         return;
       }
     }
 
-    // Validar se a origem está na lista permitida (Carregada via ENV)
+    // Validar se a origem está na lista permitida
     if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(new Error('Not allowed by CORS'), false);
+      console.error(`Blocked CORS Origin: ${origin}`);
+      callback(new Error(`Not allowed by CORS: ${origin}`), false);
     }
   },
   credentials: true,
