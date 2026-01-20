@@ -29,22 +29,7 @@ app.setSerializerCompiler(serializerCompiler);
 const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim());
 
 app.register(cors, {
-  origin: (origin, callback) => {
-    // Permitir requisições sem origin (como Postman, curl, etc) apenas em desenvolvimento
-    if (!origin && env.NODE_ENV === 'development') {
-      callback(null, true);
-      return;
-    }
-
-    // Validar se a origem está na lista permitida
-    const allowed = allowedOrigins;
-
-    if (origin && allowed.includes(origin)) {
-      callback(null, true);
-    } else {
-      callback(new Error('Not allowed by CORS'), false);
-    }
-  },
+  origin: true, // Allow all origins (reflects request origin)
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-requested-with'],
@@ -52,19 +37,19 @@ app.register(cors, {
   maxAge: 86400 // 24 horas
 });
 
-// Helmet - Segurança com CSP
+// Helmet - Segurança com CSP (Relaxado para Debug)
 app.register(helmet, {
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://cdnjs.cloudflare.com"],
-      scriptSrc: ["'self'", "'unsafe-inline'"], // unsafe-inline often needed for some dynamic scripts or dev tools
-      imgSrc: ["'self'", 'data:', 'https:'],
-      connectSrc: ["'self'", "https://api.iconbarbearia.com"], // Add your API domain if different
-      fontSrc: ["'self'", "https://fonts.gstatic.com", "https://cdnjs.cloudflare.com"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https:", "http:"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      imgSrc: ["'self'", "data:", "https:", "http:"],
+      connectSrc: ["'self'", "*"], // Allow connection to anywhere
+      fontSrc: ["'self'", "https:", "data:"],
       objectSrc: ["'none'"],
       mediaSrc: ["'self'"],
-      frameSrc: ["'self'", "https://maps.google.com/", "https://www.google.com/"], // Allow google maps iframe
+      frameSrc: ["'self'", "https:", "http:"], // Allow frames from anywhere
     },
   },
   crossOriginEmbedderPolicy: false, // Desabilitar para permitir recursos externos
