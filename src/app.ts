@@ -98,8 +98,11 @@ app.register(import('@fastify/cookie'), {
 app.register(authPlugin);
 app.register(authorizationPlugin);
 
-// Rate Limiting is not effective in Vercel serverless without Redis
-// app.register(setupRateLimit);
+
+
+// Rate Limiting (Redis configured in config/rate-limit.ts)
+app.register(setupRateLimit);
+
 
 if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {

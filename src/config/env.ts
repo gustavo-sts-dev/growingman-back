@@ -13,6 +13,7 @@ const envSchema = z.object({
   COOKIE_SECURE: z.coerce.boolean().default(false),
   COOKIE_HTTP_ONLY: z.coerce.boolean().default(true),
   COOKIE_PATH: z.string().default('/'),
+  REDIS_URL: z.string(), // Optional for dev, required for prod if rate limiting is critical
 });
 
 const _env = envSchema.safeParse(process.env);
