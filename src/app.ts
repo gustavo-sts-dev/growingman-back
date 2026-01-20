@@ -24,6 +24,12 @@ export const app = fastify().withTypeProvider<ZodTypeProvider>();
 app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
 
+// Debug Route
+app.get('/', async () => {
+  console.log('Health check hit!');
+  return { status: 'ok', version: 'debug-v3', env: env.NODE_ENV };
+});
+
 // Plugins
 // CORS - Configuração segura com validação de origem
 const allowedOrigins = env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim());
@@ -101,8 +107,10 @@ app.register(authPlugin);
 app.register(authorizationPlugin);
 
 // Rate Limiting
-app.register(setupRateLimit);
+// Rate Limiting - Disabled for Debug
+// app.register(setupRateLimit);
 
+/* Swagger Disabled for Debug
 if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {
     openapi: {
@@ -124,10 +132,13 @@ if (env.NODE_ENV !== 'production') {
     transform: jsonSchemaTransform, // Ensure this is enabled for Zod integration if needed, usually passed here
   });
 
+  });
+
   app.register(fastifySwaggerUi, {
     routePrefix: '/docs',
   });
-}
+} 
+*/
 
 // Routes
 app.register(authRoutes, { prefix: '/api/auth' });
