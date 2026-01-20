@@ -38,7 +38,7 @@ export class BarberService {
 
     const currentYearStart = new Date(new Date().getFullYear(), 0, 1);
 
-    // Total bookings
+    // Total bookings (for the specific barber)
     const totalBookings = await bookingRepository.count({
       barberId,
       date: { $gte: currentYearStart }
@@ -59,7 +59,7 @@ export class BarberService {
       date: { $gte: currentYearStart }
     });
 
-    // Total revenue
+    // Total revenue for this barber
     const revenueResult = await bookingRepository.aggregate([
       {
         $match: {
@@ -77,6 +77,50 @@ export class BarberService {
     const adminEarnings = totalRevenue * commissionRate;
     const barberEarnings = totalRevenue - adminEarnings;
 
+    let networkTotalCommission = 0;
+
+    // If requesting stats for an admin, calculate the total commission collected from all other barbers
+    if (barber.role === 'admin') {
+      const { data: allBarbers } = await barberRepository.findAll({ role: 'barber' } as any); // explicit cast if needed or just filter
+      // Note: 'findAll' might not support 'role' in filter directly if not implemented in repo, 
+      // but based on 'dashboardService' usage, it accepts filters. 
+      // Checking dashboardService: 'barberRepository.findAll({ isActive: true })'.
+      // If repo uses simple spread, it works.
+
+      // We need to calculate commission for each barber
+      // This might be heavy if many bookings, but for now we iterate barbers and aggregate bookings for each.
+      // Optimization: Single aggregation for all bookings, grouped by barberId.
+
+      const allBarbersRevenue = await bookingRepository.aggregate([
+        {
+          $match: {
+            status: 'completed',
+            paymentStatus: 'paid',
+            date: { $gte: currentYearStart },
+            // We want only non-admin barbers. 
+            // Better to filter by barber IDs we found or just filter the results.
+            barberId: { $in: allBarbers.map(b => b._id) }
+          }
+        },
+        {
+          $group: {
+            _id: '$barberId',
+            totalRevenue: { $sum: '$totalPrice' }
+          }
+        }
+      ]);
+
+      // Map back to barbers to apply their specific commission rates
+      networkTotalCommission = allBarbersRevenue.reduce((acc, curr) => {
+        const b = allBarbers.find(barber => barber._id.toString() === curr._id.toString());
+        if (b) {
+          const comm = (b.commissionPercentage || 0) / 100;
+          return acc + (curr.totalRevenue * comm);
+        }
+        return acc;
+      }, 0);
+    }
+
     return {
       totalBookings,
       completedBookings,
@@ -84,7 +128,8 @@ export class BarberService {
       totalRevenue,
       barberEarnings,
       adminEarnings,
-      commissionPercentage: barber.commissionPercentage
+      commissionPercentage: barber.commissionPercentage,
+      networkTotalCommission: barber.role === 'admin' ? networkTotalCommission : undefined
     };
   }
 

@@ -9,7 +9,7 @@ export async function bookingRoutes(app: FastifyInstance) {
   app.withTypeProvider<ZodTypeProvider>().post('/', {
     config: {
       rateLimit: {
-        max: 10,
+        max: 2,
         timeWindow: '1 hour'
       }
     },

@@ -1,5 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { AuthService } from '../services/auth.service';
+import { barberRepository } from '../../barbers/repositories/barber.repository';
 import { loginSchema, registerSchema, changePasswordSchema } from '../schemas/auth.schema';
 import { z } from 'zod';
 
@@ -104,7 +105,18 @@ export class AuthController {
   }
 
   me = async (req: FastifyRequest, reply: FastifyReply) => {
-    return reply.send(req.user);
+    const userId = (req.user as any).id;
+    const authService = new AuthService(req.server);
+    // We can use a service method or repo directly. Let's use repo directly or add a method to AuthService if needed.
+    // Since AuthService is already instantiated, maybe we can add a 'getProfile' there or just use repo here.
+    // But clean architecture suggests using service.
+    // However, AuthService doesn't have a getProfile. Let's fetch via repo here for now as it's simple, or use BarberService if we want to be strict.
+    // Actually, looking at imports, we have barberRepository imported.
+    const barber = await barberRepository.findById(userId);
+    if (!barber) {
+      return reply.code(404).send({ message: 'User not found' });
+    }
+    return reply.send(barber);
   }
 }
 

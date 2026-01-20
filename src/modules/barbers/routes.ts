@@ -21,6 +21,14 @@ export async function barberRoutes(app: FastifyInstance) {
     },
   }, barberController.getById);
 
+  app.get('/:barberId/stats', {
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Get barber statistics',
+      params: barberIdParamSchema,
+    },
+  }, barberController.getStats);
+
 
   app.register(async (protectedRoutes) => {
     protectedRoutes.addHook('onRequest', app.authenticate);
