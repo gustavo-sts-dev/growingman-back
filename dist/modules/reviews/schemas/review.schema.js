@@ -10,7 +10,7 @@ exports.createReviewSchema = zod_1.z.object({
     approved: zod_1.z.boolean().optional(),
 });
 exports.updateReviewSchema = exports.createReviewSchema.partial().extend({
-    approved: zod_1.z.boolean().optional() // Make sure approved is explicitly accessible for updates
+    approved: zod_1.z.boolean().optional()
 });
 exports.requestReviewSchema = zod_1.z.object({
     approved: zod_1.z.boolean()

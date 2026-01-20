@@ -1,7 +1,7 @@
 import mongoose from 'mongoose';
 import { env } from './env';
 
-// Cache the connection promise for serverless environments
+
 let cachedPromise: Promise<typeof mongoose> | null = null;
 
 export async function connectDB() {

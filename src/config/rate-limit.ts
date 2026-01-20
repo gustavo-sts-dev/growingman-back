@@ -1,16 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import rateLimit from '@fastify/rate-limit';
+import fp from 'fastify-plugin';
 
-import { redisClient, connectRedis } from './redis';
+import { redisClient, connectRedis } from './redis-client';
 
-/**
- * Configuração de rate limiting
- * 
- * Configuração global: 100 requisições por minuto
- * Definições específicas são configuradas individualmente em cada rota.
- */
-export async function setupRateLimit(app: FastifyInstance) {
-  // Conectar ao Redis se disponível
+
+export const setupRateLimit = fp(async (app: FastifyInstance) => {
   if (redisClient) {
     try {
       await connectRedis();
@@ -19,17 +14,16 @@ export async function setupRateLimit(app: FastifyInstance) {
     }
   }
 
-  // Rate limit global (aplicado a todas as rotas, pode ser sobrescrito por rota)
   await app.register(rateLimit, {
     global: true,
-    max: 100, // 100 requisições
-    timeWindow: '1 minute', // por minuto
-    // @ts-ignore - Tipo do redis pode divergir ligeiramente entre as versões, mas é compatível
-    redis: redisClient,
+    max: 100,
+    timeWindow: '1 minute',
+    // @ts-ignore
+    redis: redisClient || null,
     errorResponseBuilder: () => ({
       statusCode: 429,
       error: 'Too Many Requests',
       message: 'Você excedeu o limite de requisições. Tente novamente em alguns instantes.'
     })
   });
-}
+});

@@ -24,7 +24,6 @@ class SettingService {
         return setting;
     }
     async updateSetting(key, value, currentUserId, description) {
-        // Logic for specific keys validation could go here
         if (key === 'maxBarbers' && (typeof value !== 'number' || value < 1)) {
             throw new AppError_1.AppError('Invalid value for maxBarbers', 400);
         }

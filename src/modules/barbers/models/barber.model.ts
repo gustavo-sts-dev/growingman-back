@@ -23,7 +23,7 @@ export interface IBarber extends Document {
   registrationDate: Date;
   lastLogin?: Date;
 
-  // Instance methods
+
   comparePassword(candidatePassword: string): Promise<boolean>;
   toSafeObject(): Partial<IBarber>;
 }
@@ -103,7 +103,7 @@ const barberSchema = new Schema<IBarber>({
   timestamps: true
 });
 
-// Middleware for password hashing and setting first user as admin
+
 barberSchema.pre('save', async function () {
   if (this.isModified('password')) {
     this.password = await bcrypt.hash(this.password as string, 12);

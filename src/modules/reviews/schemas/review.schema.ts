@@ -9,7 +9,7 @@ export const createReviewSchema = z.object({
 });
 
 export const updateReviewSchema = createReviewSchema.partial().extend({
-  approved: z.boolean().optional() // Make sure approved is explicitly accessible for updates
+  approved: z.boolean().optional()
 });
 
 export const requestReviewSchema = z.object({

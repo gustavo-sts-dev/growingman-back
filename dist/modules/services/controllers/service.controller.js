@@ -4,7 +4,7 @@ exports.serviceController = exports.ServiceController = void 0;
 const service_service_1 = require("../services/service.service");
 class ServiceController {
     async getAll(req, reply) {
-        const filters = req.query; // Cast because validation happens in route
+        const filters = req.query;
         const services = await service_service_1.serviceService.getAll(filters);
         return reply.send(services);
     }

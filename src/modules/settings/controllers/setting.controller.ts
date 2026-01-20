@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 export class SettingController {
   async getAll(req: FastifyRequest, reply: FastifyReply) {
-    // Only admin? Usually yes.
+
     const result = await settingService.getAllSettings();
     return reply.send(result);
   }
@@ -18,7 +18,7 @@ export class SettingController {
 
   async update(req: FastifyRequest, reply: FastifyReply) {
     const { key, value, description } = req.body as z.infer<typeof updateSettingSchema>;
-    // Assume auth gives us user
+
     const currentUserId = (req.user as any).id;
 
     const result = await settingService.updateSetting(key, value, currentUserId, description);

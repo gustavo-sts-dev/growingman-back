@@ -80,16 +80,15 @@ const bookingSchema = new mongoose_1.Schema({
 }, {
     timestamps: true
 });
-bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true }); // Prevent double booking same time/barber
+bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true });
 bookingSchema.index({ customerPhone: 1 });
 bookingSchema.index({ date: 1, status: 1 });
 bookingSchema.index({ barberId: 1, status: 1 });
 bookingSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
-// Pre-save to set expiresAt
 bookingSchema.pre('save', async function () {
     if (this.date) {
         const expirationDate = new Date(this.date);
-        expirationDate.setMonth(11); // December
+        expirationDate.setMonth(11);
         expirationDate.setDate(31);
         expirationDate.setHours(23, 59, 59, 999);
         this.expiresAt = expirationDate;

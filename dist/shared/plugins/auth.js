@@ -15,7 +15,6 @@ exports.authPlugin = (0, fastify_plugin_1.default)(async (app) => {
             }
             const decoded = await app.jwt.verify(token);
             request.user = decoded;
-            // Check Blacklist
             const isBlacklisted = await token_model_1.BlacklistedToken.findOne({ token });
             if (isBlacklisted) {
                 throw new Error('Token is blacklisted');

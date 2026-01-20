@@ -4,10 +4,6 @@ exports.barberRoutes = barberRoutes;
 const barber_controller_1 = require("./controllers/barber.controller");
 const barber_schema_1 = require("./schemas/barber.schema");
 async function barberRoutes(app) {
-    // Public Routes (if needed, e.g. listing barbers for booking)
-    // Currently protecting everything as requested or standard practice for admin panel.
-    // Actually, listing barbers might need to be public for customers? 
-    // Let's protect management routes.
     app.get('/', {
         schema: {
             tags: ['Barbers'],
@@ -22,7 +18,6 @@ async function barberRoutes(app) {
             params: barber_schema_1.barberIdParamSchema,
         },
     }, barber_controller_1.barberController.getById);
-    // Protected Management Routes
     app.register(async (protectedRoutes) => {
         protectedRoutes.addHook('onRequest', app.authenticate);
         protectedRoutes.post('/', {

@@ -12,8 +12,7 @@ export class AuditLogService {
     details?: any;
     severity?: 'low' | 'medium' | 'high' | 'critical';
   }) {
-    // Fire and forget usually, but here we await to ensure it's saved.
-    // In high throughput, this might be pushed to a queue.
+
     try {
       await auditLogRepository.create(data as any);
     } catch (error) {

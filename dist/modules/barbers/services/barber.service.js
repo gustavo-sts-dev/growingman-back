@@ -29,27 +29,22 @@ class BarberService {
         const barber = await barber_repository_1.barberRepository.findById(barberId);
         if (!barber)
             throw new AppError_1.AppError('Barber not found', 404);
-        // Get current year for stats
         const currentYearStart = new Date(new Date().getFullYear(), 0, 1);
-        // Total bookings
         const totalBookings = await booking_repository_1.bookingRepository.count({
             barberId,
             date: { $gte: currentYearStart }
         });
-        // Completed bookings
         const completedBookings = await booking_repository_1.bookingRepository.count({
             barberId,
             status: 'completed',
             date: { $gte: currentYearStart }
         });
-        // Paid bookings
         const paidBookings = await booking_repository_1.bookingRepository.count({
             barberId,
             status: 'completed',
             paymentStatus: 'paid',
             date: { $gte: currentYearStart }
         });
-        // Total revenue
         const revenueResult = await booking_repository_1.bookingRepository.aggregate([
             {
                 $match: {
@@ -76,21 +71,16 @@ class BarberService {
         };
     }
     async create(data) {
-        // Check email
         if (data.email) {
             const existingEmail = await barber_repository_1.barberRepository.findByEmail(data.email);
             if (existingEmail)
                 throw new AppError_1.AppError('Email already in use', 409);
         }
-        // Check phone
         if (data.phone) {
             const existingPhone = await barber_repository_1.barberRepository.findByPhone(data.phone);
             if (existingPhone)
                 throw new AppError_1.AppError('Phone already in use', 409);
         }
-        // Check limit (optional, env based)
-        // const canAdd = await this.checkLimit();
-        // if (!canAdd) throw new AppError('Barber limit reached', 403);
         const barber = await barber_repository_1.barberRepository.create(data);
         return barber.toSafeObject();
     }
@@ -98,17 +88,14 @@ class BarberService {
         const barber = await barber_repository_1.barberRepository.findById(id);
         if (!barber)
             throw new AppError_1.AppError('Barber not found', 404);
-        // Self deactivation check
         if (currentUserId && id === currentUserId && data.isActive === false) {
             throw new AppError_1.AppError('Cannot deactivate your own account', 400);
         }
-        // Check email duplication
         if (data.email) {
             const existingEmail = await barber_repository_1.barberRepository.findByEmail(data.email, id);
             if (existingEmail)
                 throw new AppError_1.AppError('Email already in use', 409);
         }
-        // Check phone duplication
         if (data.phone) {
             const existingPhone = await barber_repository_1.barberRepository.findByPhone(data.phone, id);
             if (existingPhone)
@@ -124,9 +111,6 @@ class BarberService {
         const barber = await barber_repository_1.barberRepository.findById(id);
         if (!barber)
             throw new AppError_1.AppError('Barber not found', 404);
-        // Check active bookings (need BookRepository, placeholder)
-        // const hasBookings = await bookRepository.countActiveByBarberId(id);
-        // if (hasBookings > 0) throw new AppError('Cannot delete barber with active bookings', 400);
         await barber_repository_1.barberRepository.delete(id);
     }
 }

@@ -50,7 +50,7 @@ async function authRoutes(app) {
             summary: 'Register new barber',
             body: auth_schema_1.registerSchema,
             response: {
-                201: auth_schema_1.loginResponseSchema // Uses same response as login (user + tokens)
+                201: auth_schema_1.loginResponseSchema
             }
         }
     }, auth_controller_1.authController.register);

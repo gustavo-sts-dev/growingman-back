@@ -41,7 +41,6 @@ const booking_controller_1 = require("./controllers/booking.controller");
 const booking_schema_1 = require("./schemas/booking.schema");
 const zod_1 = __importDefault(require("zod"));
 async function bookingRoutes(app) {
-    // Public Routes (Booking Page)
     app.withTypeProvider().post('/', {
         config: {
             rateLimit: {
@@ -65,7 +64,6 @@ async function bookingRoutes(app) {
             })
         }
     }, booking_controller_1.bookingController.checkAvailability);
-    // Authenticated Routes (Admin/Barber Panel)
     app.withTypeProvider().get('/', {
         onRequest: [app.authenticate],
         schema: {
@@ -122,7 +120,6 @@ async function bookingRoutes(app) {
             security: [{ bearerAuth: [] }]
         }
     }, booking_controller_1.bookingController.cancel);
-    // Blocked Slots Routes
     app.withTypeProvider().post('/blocked-slots', {
         onRequest: [app.authenticate],
         schema: {

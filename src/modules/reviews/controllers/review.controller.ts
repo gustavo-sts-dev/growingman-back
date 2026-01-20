@@ -15,12 +15,7 @@ export class ReviewController {
   }
 
   async create(req: FastifyRequest<{ Body: z.infer<typeof createReviewSchema> }>, reply: FastifyReply) {
-    // Check if user is authenticated (attached by auth middleware if present)
-    // For the public endpoint, usually no auth is required, but if an admin posts, it acts differently
-    // In Fastify with jwt, req.user is set if verified.
-    // But the public create route might not have auth guard.
-    // We can check `req.user` existence if we make the route optional auth or check it manually.
-    // For now, let's assume 'isAuthenticated' is determined by presence of req.user
+
     const isAuthenticated = !!(req.user);
     const result = await reviewService.addReview(req.body as any, isAuthenticated);
     return reply.code(201).send(result);

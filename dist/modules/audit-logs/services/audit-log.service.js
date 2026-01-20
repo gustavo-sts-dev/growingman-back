@@ -4,8 +4,6 @@ exports.auditLogService = exports.AuditLogService = void 0;
 const audit_log_repository_1 = require("../repositories/audit-log.repository");
 class AuditLogService {
     async log(data) {
-        // Fire and forget usually, but here we await to ensure it's saved.
-        // In high throughput, this might be pushed to a queue.
         try {
             await audit_log_repository_1.auditLogRepository.create(data);
         }

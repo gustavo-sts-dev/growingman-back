@@ -17,7 +17,7 @@ class AuditLogRepository {
         if (filters.severity)
             query.severity = filters.severity;
         const findQuery = audit_log_model_1.AuditLog.find(query)
-            .populate('userId', 'fullName email') // Populate basic user info
+            .populate('userId', 'fullName email')
             .sort({ createdAt: -1 });
         if (pagination.skip !== undefined)
             findQuery.skip(pagination.skip);

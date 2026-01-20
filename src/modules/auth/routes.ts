@@ -53,7 +53,7 @@ export async function authRoutes(app: FastifyInstance) {
       summary: 'Register new barber',
       body: registerSchema,
       response: {
-        201: loginResponseSchema // Uses same response as login (user + tokens)
+        201: loginResponseSchema
       }
     }
   }, authController.register);

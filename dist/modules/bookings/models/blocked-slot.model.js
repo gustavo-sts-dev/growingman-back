@@ -83,7 +83,6 @@ const blockedSlotSchema = new mongoose_1.Schema({
 });
 blockedSlotSchema.index({ barberId: 1, date: 1 });
 blockedSlotSchema.index({ date: 1 });
-// Pre-save validation: endTime > startTime
 blockedSlotSchema.pre('save', async function () {
     const [startH, startM] = this.startTime.split(':').map(Number);
     const [endH, endM] = this.endTime.split(':').map(Number);

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 export class ServiceController {
   async getAll(req: FastifyRequest<{ Querystring: z.infer<typeof serviceFilterSchema> }>, reply: FastifyReply) {
-    const filters = req.query as any; // Cast because validation happens in route
+    const filters = req.query as any;
     const services = await serviceService.getAll(filters);
     return reply.send(services);
   }

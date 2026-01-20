@@ -3,29 +3,28 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.setupRateLimit = setupRateLimit;
+exports.setupRateLimit = void 0;
 const rate_limit_1 = __importDefault(require("@fastify/rate-limit"));
-/**
- * Configuração de rate limiting para rotas estratégicas
- *
- * Configuração global: 100 requisições por minuto
- *
- * Rotas com limites específicos (configurados diretamente nas rotas):
- * - /api/auth/login - 5 tentativas por 15 minutos
- * - /api/auth/register - 3 tentativas por hora
- * - /api/auth/change-password - 3 tentativas por hora
- * - /api/bookings (POST) - 10 agendamentos por hora
- */
-async function setupRateLimit(app) {
-    // Rate limit global (aplicado a todas as rotas, pode ser sobrescrito por rota)
+const fastify_plugin_1 = __importDefault(require("fastify-plugin"));
+const redis_client_1 = require("./redis-client");
+exports.setupRateLimit = (0, fastify_plugin_1.default)(async (app) => {
+    if (redis_client_1.redisClient) {
+        try {
+            await (0, redis_client_1.connectRedis)();
+        }
+        catch (err) {
+            console.error('Failed to connect to Redis for rate limiting:', err);
+        }
+    }
     await app.register(rate_limit_1.default, {
         global: true,
-        max: 100, // 100 requisições
-        timeWindow: '1 minute', // por minuto
+        max: 100,
+        timeWindow: '1 minute',
+        redis: redis_client_1.redisClient || null,
         errorResponseBuilder: () => ({
             statusCode: 429,
             error: 'Too Many Requests',
             message: 'Você excedeu o limite de requisições. Tente novamente em alguns instantes.'
         })
     });
-}
+});

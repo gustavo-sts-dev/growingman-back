@@ -36,7 +36,6 @@ export class BarberService {
     const barber = await barberRepository.findById(barberId);
     if (!barber) throw new AppError('Barber not found', 404);
 
-    // Get current year for stats
     const currentYearStart = new Date(new Date().getFullYear(), 0, 1);
 
     // Total bookings
@@ -90,21 +89,17 @@ export class BarberService {
   }
 
   async create(data: Partial<IBarber>) {
-    // Check email
     if (data.email) {
       const existingEmail = await barberRepository.findByEmail(data.email);
       if (existingEmail) throw new AppError('Email already in use', 409);
     }
 
-    // Check phone
     if (data.phone) {
       const existingPhone = await barberRepository.findByPhone(data.phone);
       if (existingPhone) throw new AppError('Phone already in use', 409);
     }
 
-    // Check limit (optional, env based)
-    // const canAdd = await this.checkLimit();
-    // if (!canAdd) throw new AppError('Barber limit reached', 403);
+
 
     const barber = await barberRepository.create(data);
     return barber.toSafeObject();
@@ -114,18 +109,15 @@ export class BarberService {
     const barber = await barberRepository.findById(id);
     if (!barber) throw new AppError('Barber not found', 404);
 
-    // Self deactivation check
     if (currentUserId && id === currentUserId && data.isActive === false) {
       throw new AppError('Cannot deactivate your own account', 400);
     }
 
-    // Check email duplication
     if (data.email) {
       const existingEmail = await barberRepository.findByEmail(data.email, id);
       if (existingEmail) throw new AppError('Email already in use', 409);
     }
 
-    // Check phone duplication
     if (data.phone) {
       const existingPhone = await barberRepository.findByPhone(data.phone, id);
       if (existingPhone) throw new AppError('Phone already in use', 409);
@@ -143,9 +135,7 @@ export class BarberService {
     const barber = await barberRepository.findById(id);
     if (!barber) throw new AppError('Barber not found', 404);
 
-    // Check active bookings (need BookRepository, placeholder)
-    // const hasBookings = await bookRepository.countActiveByBarberId(id);
-    // if (hasBookings > 0) throw new AppError('Cannot delete barber with active bookings', 400);
+
 
     await barberRepository.delete(id);
   }

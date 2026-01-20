@@ -7,14 +7,14 @@ export interface IBooking extends Document {
   barberId: mongoose.Types.ObjectId;
   serviceId: mongoose.Types.ObjectId;
   date: Date;
-  time: string; // HH:MM
+  time: string;
   status: 'pending' | 'confirmed' | 'completed' | 'cancelled' | 'no-show';
   totalPrice: number;
   notes?: string;
   paymentStatus: 'pending' | 'paid' | 'partial' | 'refunded';
   paymentMethod?: 'cash' | 'debit_card' | 'credit_card' | 'pix' | 'transfer' | 'other';
   paidAt?: Date;
-  paidBy?: mongoose.Types.ObjectId; // Barber who received payment
+  paidBy?: mongoose.Types.ObjectId;
   reminderSent: boolean;
   cancelledAt?: Date;
   cancelledBy?: 'customer' | 'barber' | 'admin';
@@ -69,17 +69,16 @@ const bookingSchema = new Schema<IBooking>({
   timestamps: true
 });
 
-bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true }); // Prevent double booking same time/barber
+bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true });
 bookingSchema.index({ customerPhone: 1 });
 bookingSchema.index({ date: 1, status: 1 });
 bookingSchema.index({ barberId: 1, status: 1 });
 bookingSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
-// Pre-save to set expiresAt
 bookingSchema.pre('save', async function () {
   if (this.date) {
     const expirationDate = new Date(this.date);
-    expirationDate.setMonth(11); // December
+    expirationDate.setMonth(11);
     expirationDate.setDate(31);
     expirationDate.setHours(23, 59, 59, 999);
     this.expiresAt = expirationDate;

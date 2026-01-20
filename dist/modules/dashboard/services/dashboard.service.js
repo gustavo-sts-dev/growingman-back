@@ -14,53 +14,36 @@ class DashboardService {
         const nowYMD = (0, timezone_1.getBrazilianYMD)();
         const [yearStr, monthStr, dayStr] = nowYMD.split('-');
         const year = parseInt(yearStr);
-        const month = parseInt(monthStr); // 1-12
+        const month = parseInt(monthStr);
         const day = parseInt(dayStr);
         let startYMD = nowYMD;
         let endYMD = nowYMD;
         switch (timeRange) {
             case "hoje":
-                // Already set
                 break;
             case "semana": {
-                // Simple manual date math or use Date object safely
-                // To avoid complexity, using Safe Date Object:
-                // 1. Get Brazil Midnight of Today
                 const midnight = (0, timezone_1.parseBrazilianDate)(nowYMD);
-                // 2. Subtract 7 days (Date object handles month boundaries safely)
                 midnight.setDate(midnight.getDate() - 7);
-                // 3. Convert back to YMD
                 startYMD = (0, timezone_1.getBrazilianYMD)(midnight);
                 break;
             }
             case "mes":
                 startYMD = `${year}-${month.toString().padStart(2, '0')}-01`;
-                // End is last day of month.
-                // Get first day of NEXT month, subtract 1 day.
-                // Safer: Logic handled by Date object.
                 {
-                    const firstNext = new Date(year, month, 1); // This uses Local UTC, be careful.
-                    // Better: Use parseBrazilianDate to get safely anchored date
-                    // Start: 1st of current
-                    // End: Last of current
-                    // Let's rely on getBrazilianDayEnd logic later. 
-                    // Just need Start/End YMDs or Objects.
-                    // Start Date Object (Anchored T03:00Z)
+                    const firstNext = new Date(year, month, 1);
                     const start = (0, timezone_1.parseBrazilianDate)(startYMD);
-                    // End Date Object (Start of next month - 1 ms? No, whole day)
-                    // Let's set End Date Object to Last Day of Month
                     const nextMonth = month === 12 ? 1 : month + 1;
                     const nextYear = month === 12 ? year + 1 : year;
                     const firstOfNext = (0, timezone_1.parseBrazilianDate)(`${nextYear}-${nextMonth.toString().padStart(2, '0')}-01`);
-                    firstOfNext.setDate(firstOfNext.getDate() - 1); // Last day of current
+                    firstOfNext.setDate(firstOfNext.getDate() - 1);
                     endYMD = (0, timezone_1.getBrazilianYMD)(firstOfNext);
                 }
                 break;
             case "trimestre": {
                 const qStartMonth = Math.floor((month - 1) / 3) * 3 + 1;
                 startYMD = `${year}-${qStartMonth.toString().padStart(2, '0')}-01`;
-                const qEndMonth = qStartMonth + 3; // First month of NEXT quarter
-                const qEndYear = qEndMonth > 12 ? year + 1 : year; // logic valid since qEndMonth can be 13
+                const qEndMonth = qStartMonth + 3;
+                const qEndYear = qEndMonth > 12 ? year + 1 : year;
                 const safeQEndMonth = qEndMonth > 12 ? 1 : qEndMonth;
                 const firstOfNextQ = (0, timezone_1.parseBrazilianDate)(`${qEndYear}-${safeQEndMonth.toString().padStart(2, '0')}-01`);
                 firstOfNextQ.setDate(firstOfNextQ.getDate() - 1);
@@ -92,7 +75,6 @@ class DashboardService {
         try {
             const { startDate, endDate } = this.getDateRange(timeRange);
             let barberFilterValue = undefined;
-            // Handle potential string "undefined" or "null" from frontend query params
             if (barberId && barberId !== "undefined" && barberId !== "null") {
                 if (mongoose_1.default.isValidObjectId(barberId)) {
                     barberFilterValue = new mongoose_1.default.Types.ObjectId(barberId);
@@ -101,23 +83,14 @@ class DashboardService {
                     barberFilterValue = barberId;
                 }
             }
-            // Base filter for date-ranged queries
             const dateFilter = { date: { $gte: startDate, $lte: endDate } };
             if (barberFilterValue) {
                 dateFilter.barberId = barberFilterValue;
             }
-            // Barbers stats - these are general system stats, maybe shouldn't be filtered by barberId?
-            // If a barber is selected, we might want to know about THAT barber.
-            // But 'activeBarbers' implies system health.
-            // Let's keep them as system stats unless strictly requested otherwise,
-            // but for "Top Barbers" and "Revenue" it DEFINITELY applies.
-            // However, if filtering by barber, total/active/max might be less relevant or should be specific?
-            // Let's keep system stats global for now, focusing filter on bookings/revenue.
             const totalBarbers = await barber_repository_1.barberRepository.count();
             const activeBarbers = (await barber_repository_1.barberRepository.findAll({ isActive: true }))
                 .total;
             const maxBarbers = await setting_repository_1.settingRepository.getValue("maxBarbers", 10);
-            // Bookings stats
             const totalBookings = await booking_repository_1.bookingRepository.count(dateFilter);
             const activeBookings = await booking_repository_1.bookingRepository.count({
                 ...dateFilter,
@@ -131,7 +104,6 @@ class DashboardService {
                 ...dateFilter,
                 status: "cancelled",
             });
-            // Revenue stats
             const revenueStats = await booking_repository_1.bookingRepository.aggregate([
                 {
                     $match: {
@@ -142,7 +114,6 @@ class DashboardService {
                 { $group: { _id: null, total: { $sum: "$totalPrice" } } },
             ]);
             const totalRevenue = revenueStats[0]?.total || 0;
-            // Today's Bookings
             const todayStart = (0, timezone_1.getBrazilianDayStart)();
             const todayEnd = (0, timezone_1.getBrazilianDayEnd)();
             const todayQuery = {
@@ -152,7 +123,6 @@ class DashboardService {
             if (barberFilterValue)
                 todayQuery.barberId = barberFilterValue;
             const todayBookings = await booking_repository_1.bookingRepository.count(todayQuery);
-            // Recent Bookings
             const { data: recentDocs } = await booking_repository_1.bookingRepository.findAll(dateFilter, {
                 limit: 5,
             });
@@ -166,13 +136,11 @@ class DashboardService {
                 status: b.status,
                 price: b.totalPrice || 0,
             }));
-            // Daily trend logic
             let groupFormat = "%Y-%m-%d";
             if (timeRange === "semestre" || timeRange === "ano") {
                 groupFormat = "%Y-%m";
             }
             const trendStartDate = new Date(startDate);
-            // Ensure trend matches filter
             const trendMatch = {
                 date: { $gte: trendStartDate, $lte: endDate }
             };

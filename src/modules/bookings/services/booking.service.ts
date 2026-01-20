@@ -10,32 +10,31 @@ import { getBrazilianNow, parseBrazilianDate } from '../../../shared/utils/timez
 export class BookingService {
   async create(data: any) {
     const { barberId, serviceId, date, time } = data;
-    // Use timezone utility to ensured correct day parsing relative to Brazil
     const bookingDate = parseBrazilianDate(date.toString());
 
-    // 1. Verify Barber exists & is active
+
     const barber = await barberRepository.findById(barberId);
     if (!barber || !barber.isActive) throw new AppError('Barber not found or inactive', 404);
 
-    // 2. Verify Service exists & is active
+
     const service = await serviceRepository.findById(serviceId);
     if (!service || !service.isActive) throw new AppError('Service not found or inactive', 404);
 
-    // 3. Check for overlapping bookings
+
     const overlapping = await bookingRepository.findOverlapping(barberId, bookingDate, time);
     if (overlapping) throw new AppError('Time slot already occupied', 409);
 
-    // 4. Check for blocked slots
+
     const blockedSlots = await blockedSlotRepository.findByBarberAndDate(barberId, bookingDate);
     const isBlocked = this._isTimeBlocked(time, blockedSlots);
     if (isBlocked) throw new AppError('Time slot is blocked', 409);
 
-    // 5. Create Booking
+
     const bookingData = {
       ...data,
       date: bookingDate,
-      totalPrice: service.price, // Use current service price
-      status: 'confirmed' // Auto-confirm by default for customer bookings
+      totalPrice: service.price,
+      status: 'confirmed'
     };
 
     return await bookingRepository.create(bookingData);
@@ -50,7 +49,7 @@ export class BookingService {
   async list(filters: any, user?: any) {
     const { page, limit, ...queryFilters } = filters;
 
-    // Rule: Barbers only see their own bookings
+
     if (user && user.role !== 'admin') {
       queryFilters.barberId = user.id;
     }
@@ -76,7 +75,7 @@ export class BookingService {
     const updateData: any = { status };
     if (status === 'cancelled') {
       updateData.cancelledAt = new Date();
-      updateData.cancelledBy = 'admin'; // Assume admin for API calls
+      updateData.cancelledBy = 'admin';
       if (reason) updateData.cancellationReason = reason;
     }
 
@@ -101,7 +100,7 @@ export class BookingService {
 
   async checkAvailability(barberId: string, dateStr: string, serviceId?: string) {
     // 1. Validate Service & Get Duration
-    let serviceDuration = 30; // Default fallback
+    let serviceDuration = 30;
     if (serviceId) {
       const service = await serviceRepository.findById(serviceId);
       if (service) serviceDuration = service.duration;
@@ -109,33 +108,32 @@ export class BookingService {
 
     // Parse Date using Brazil timezone utils
     const date = parseBrazilianDate(dateStr);
-    const dayOfWeek = date.getUTCDay(); // Use UTC Day since our date is anchored to UTC (T03:00Z is same day in UTC)
+    const dayOfWeek = date.getUTCDay();
 
-    if (dayOfWeek === 0) return { availableSlots: [] }; // Sunday Closed
+    if (dayOfWeek === 0) return { availableSlots: [] };
 
-    // Define working hours
+
     let startHour = 8;
     let endHour = 20;
 
-    if (dayOfWeek === 6) { // Saturday
+    if (dayOfWeek === 6) {
       endHour = 18;
     }
 
-    // Helper: Convert time string "HH:MM" to minutes
+
     const toMinutes = (time: string) => {
       const [h, m] = time.split(':').map(Number);
       return h * 60 + m;
     };
 
-    // Helper: Convert minutes to "HH:MM"
+
     const toTimeStr = (mins: number) => {
       const h = Math.floor(mins / 60);
       const m = mins % 60;
       return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}`;
     };
 
-    // Generate 15-minute slots
-    // We only generate start times where the service fits before closing
+
     const potentialSlots: string[] = [];
     const closingTimeMins = endHour * 60;
 
@@ -145,34 +143,31 @@ export class BookingService {
         const startTimeMins = h * 60 + m;
         const endTimeMins = startTimeMins + serviceDuration;
 
-        // Check if service finishes before closing
+
         if (endTimeMins <= closingTimeMins) {
           potentialSlots.push(timeStr);
         }
       }
     }
 
-    // Fetch existing bookings with populated service
+
     const { data: bookings } = await bookingRepository.findAll({
       barberId,
       date: dateStr,
       limit: 100
     });
 
-    // Map bookings to occupied ranges [start, end)
     const occupiedRanges: { start: number, end: number }[] = bookings
       .filter((b: any) => b.status !== 'cancelled')
       .map((b: any) => {
         const start = toMinutes(b.time);
-        // If service is missing/deleted, assume default 30 mostly safe, or 60
         const duration = b.serviceId?.duration || 30;
         return { start, end: start + duration };
       });
 
-    // Add Lunch Break (12:00 - 14:00) fixed
     occupiedRanges.push({ start: 12 * 60, end: 14 * 60 });
 
-    // Fetch blocked slots
+
     const blockedSlots = await blockedSlotRepository.findByBarberAndDate(barberId, date);
     blockedSlots.forEach((block: any) => {
       occupiedRanges.push({
@@ -181,25 +176,20 @@ export class BookingService {
       });
     });
 
-    // Get current time in Brazil
+
     const now = getBrazilianNow();
     const [year, month, day] = dateStr.split('-').map(Number);
     const isToday = now.getDate() === day && now.getMonth() === (month - 1) && now.getFullYear() === year;
     const nowMins = now.getHours() * 60 + now.getMinutes();
 
-    // Filter Slots
     const available = potentialSlots.filter(time => {
       const slotStart = toMinutes(time);
       const slotEnd = slotStart + serviceDuration;
 
       // 1. Check for past time (if today)
-      // Logic: If slot starts exactly now or before, it's gone for booking logic
-      // (Or maybe allow instant booking? Let's be strict: must start in future)
       if (isToday && slotStart <= nowMins) return false;
 
       // 2. Check Overlaps
-      // Overlap condition: Not (EndA <= StartB or StartA >= EndB)
-      // i.e., Overlap if (StartA < EndB) and (EndA > StartB)
       for (const range of occupiedRanges) {
         if (slotStart < range.end && slotEnd > range.start) {
           return false;
@@ -234,7 +224,7 @@ export class BookingService {
 
     const matchStage: any = {};
 
-    // Rule 1: Ordinary barbers can only see customers who have booked with them
+
     if (user && user.role !== 'admin') {
       matchStage.barberId = new (mongoose.Types.ObjectId as any)(user.id);
     }

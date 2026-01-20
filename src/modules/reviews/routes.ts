@@ -3,7 +3,7 @@ import { reviewController } from './controllers/review.controller';
 import { createReviewSchema, updateReviewSchema, requestReviewSchema, reviewIdParamSchema } from './schemas/review.schema';
 
 export async function reviewRoutes(app: FastifyInstance) {
-  // Public endpoint
+
   app.get('/public', {
     schema: {
       tags: ['Reviews'],
@@ -12,9 +12,7 @@ export async function reviewRoutes(app: FastifyInstance) {
   }, reviewController.getPublicReviews);
 
   app.post('/', {
-    // Optional auth for auto-approval?
-    // If we want to support admin posting as approved, we might need a way to detect it.
-    // But standard user posting is purely public.
+
     schema: {
       tags: ['Reviews'],
       summary: 'Create a new review',
@@ -22,7 +20,7 @@ export async function reviewRoutes(app: FastifyInstance) {
     }
   }, reviewController.create);
 
-  // Admin endpoints - guarded by auth
+
   app.register(async (protectedRoutes) => {
     protectedRoutes.addHook('onRequest', app.authenticate);
 

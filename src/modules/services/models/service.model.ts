@@ -4,7 +4,7 @@ export interface IService extends Document {
   name: string;
   description?: string;
   price: number;
-  duration: number; // in minutes
+  duration: number;
   category: 'corte' | 'barba' | 'combo' | 'tratamento' | 'outros';
   icon?: string;
   iconType: 'fontawesome' | 'emoji';

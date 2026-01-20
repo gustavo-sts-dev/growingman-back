@@ -3,13 +3,13 @@ import { getBrazilianNow } from '../../../shared/utils/timezone';
 
 export interface IBlockedSlot extends Document {
   barberId: mongoose.Types.ObjectId;
-  date: Date; // Important: for recurring blocked slots, this might be start date or ignored? Actually legacy blocked slot uses recurringDays
-  startTime: string; // HH:MM
-  endTime: string; // HH:MM
+  date: Date;
+  startTime: string;
+  endTime: string;
   reason: 'lunch' | 'break' | 'meeting' | 'personal' | 'maintenance' | 'other';
   description?: string;
   isRecurring: boolean;
-  recurringDays: number[]; // 0=Sunday, 1=Monday...
+  recurringDays: number[];
   createdBy: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -65,7 +65,7 @@ const blockedSlotSchema = new Schema<IBlockedSlot>({
 blockedSlotSchema.index({ barberId: 1, date: 1 });
 blockedSlotSchema.index({ date: 1 });
 
-// Pre-save validation: endTime > startTime
+
 blockedSlotSchema.pre('save', async function () {
   const [startH, startM] = this.startTime.split(':').map(Number);
   const [endH, endM] = this.endTime.split(':').map(Number);

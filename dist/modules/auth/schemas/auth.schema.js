@@ -27,7 +27,7 @@ exports.registerSchema = zod_1.z.object({
     password: zod_1.z.string().min(6),
     specialties: zod_1.z.array(zod_1.z.string()).optional(),
     commissionPercentage: zod_1.z.number().min(0).max(100).optional(),
-    role: zod_1.z.enum(['admin', 'barber']).optional() // Typically, role is not set by user during self-registration, only by admin. But let's allow it in schema for now and protect in service.
+    role: zod_1.z.enum(['admin', 'barber']).optional()
 });
 exports.changePasswordSchema = zod_1.z.object({
     currentPassword: zod_1.z.string(),

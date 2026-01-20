@@ -10,7 +10,7 @@ const workDaySchema = zod_1.z.object({
 exports.createBarberSchema = zod_1.z.object({
     fullName: zod_1.z.string().min(3),
     email: zod_1.z.string().email(),
-    phone: zod_1.z.string().min(10), // Simplistic validation
+    phone: zod_1.z.string().min(10),
     password: zod_1.z.string().min(6),
     specialties: zod_1.z.array(zod_1.z.string()).optional(),
     commissionPercentage: zod_1.z.number().min(0).max(100).optional(),

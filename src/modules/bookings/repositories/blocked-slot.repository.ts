@@ -11,7 +11,7 @@ export class BlockedSlotRepository {
     const endOfDay = new Date(date);
     endOfDay.setHours(23, 59, 59, 999);
 
-    // Check specific day blocks OR recurring blocks for this day of week
+
     const dayOfWeek = date.getDay();
 
     return await BlockedSlot.find({

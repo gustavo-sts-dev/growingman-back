@@ -7,22 +7,12 @@ declare module 'fastify' {
   }
 }
 
-/**
- * Plugin de autorização baseado em roles (RBAC)
- * 
- * Verifica se o usuário autenticado possui uma das roles permitidas
- * para acessar o recurso.
- * 
- * Uso:
- * app.get('/admin-only', {
- *   onRequest: [app.authenticate, app.authorize(['admin'])]
- * }, handler);
- */
+
 export const authorizationPlugin = fastifyPlugin(async (app: FastifyInstance) => {
   app.decorate('authorize', (allowedRoles: string[]) => {
     return async (request: FastifyRequest, reply: FastifyReply) => {
       try {
-        // Verificar se o usuário está autenticado
+
         if (!request.user) {
           return reply.status(401).send({
             message: 'Usuário não autenticado',
@@ -32,7 +22,7 @@ export const authorizationPlugin = fastifyPlugin(async (app: FastifyInstance) =>
 
         const userRole = (request.user as any).role;
 
-        // Verificar se o usuário possui uma das roles permitidas
+
         if (!allowedRoles.includes(userRole)) {
           return reply.status(403).send({
             message: 'Acesso negado. Você não tem permissão para acessar este recurso.',
@@ -42,7 +32,7 @@ export const authorizationPlugin = fastifyPlugin(async (app: FastifyInstance) =>
           });
         }
 
-        // Usuário autorizado, continuar
+
       } catch (err) {
         return reply.status(500).send({
           message: 'Erro ao verificar autorização',

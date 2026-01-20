@@ -3,10 +3,7 @@ import { barberController } from './controllers/barber.controller';
 import { createBarberSchema, updateBarberSchema, barberFilterSchema, barberIdParamSchema } from './schemas/barber.schema';
 
 export async function barberRoutes(app: FastifyInstance) {
-  // Public Routes (if needed, e.g. listing barbers for booking)
-  // Currently protecting everything as requested or standard practice for admin panel.
-  // Actually, listing barbers might need to be public for customers? 
-  // Let's protect management routes.
+
 
   app.get('/', {
     schema: {
@@ -24,7 +21,7 @@ export async function barberRoutes(app: FastifyInstance) {
     },
   }, barberController.getById);
 
-  // Protected Management Routes
+
   app.register(async (protectedRoutes) => {
     protectedRoutes.addHook('onRequest', app.authenticate);
 

@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 export const createBlockedSlotSchema = z.object({
   barberId: z.string(),
-  date: z.string().datetime(), // ISO string
+  date: z.string().datetime(),
   startTime: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
   endTime: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
   reason: z.enum(['lunch', 'break', 'meeting', 'personal', 'maintenance', 'other']),

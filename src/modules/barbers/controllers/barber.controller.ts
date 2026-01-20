@@ -28,7 +28,6 @@ export class BarberController {
 
   async update(req: FastifyRequest<{ Params: { barberId: string }; Body: z.infer<typeof updateBarberSchema> }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    // TODO: Get current user ID from JWT token in request
     const currentUserId = undefined;
     const result = await barberService.update(barberId, req.body, currentUserId);
     return reply.send(result);
@@ -36,7 +35,6 @@ export class BarberController {
 
   async delete(req: FastifyRequest<{ Params: { barberId: string } }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    // TODO: Get current user ID from JWT token in request
     const currentUserId = undefined;
     await barberService.delete(barberId, currentUserId);
     return reply.code(204).send();

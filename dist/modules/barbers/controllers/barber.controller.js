@@ -23,14 +23,12 @@ class BarberController {
     }
     async update(req, reply) {
         const { barberId } = req.params;
-        // TODO: Get current user ID from JWT token in request
         const currentUserId = undefined;
         const result = await barber_service_1.barberService.update(barberId, req.body, currentUserId);
         return reply.send(result);
     }
     async delete(req, reply) {
         const { barberId } = req.params;
-        // TODO: Get current user ID from JWT token in request
         const currentUserId = undefined;
         await barber_service_1.barberService.delete(barberId, currentUserId);
         return reply.code(204).send();

@@ -23,24 +23,21 @@ export const app = fastify().withTypeProvider<ZodTypeProvider>();
 app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
 
-// Debug Route
+
 app.get('/', async () => {
   console.log('Health check hit!');
   return { status: 'ok', version: 'debug-v3', env: env.NODE_ENV };
 });
 
-const allowedOrigins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map(origin => origin.trim()) : [];
+const allowedOrigins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map((origin: string) => origin.trim()) : [];
 
 app.register(cors, {
   origin: (origin, callback) => {
-    // Permitir requisições sem origin (necessário para Vercel Rewrites, Apps Mobile ou chamadas Server-Side)
-    // A segurança dessas chamadas deve ser garantida via Autenticação (Tokens), não por CORS.
     if (!origin) {
       callback(null, true);
       return;
     }
 
-    // Validar se a origem está na lista permitida (Configurada na ENV)
     if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
@@ -55,25 +52,24 @@ app.register(cors, {
   maxAge: 86400 // 24 horas
 });
 
-// Helmet - Segurança com CSP (Restaurada e Ajustada)
 app.register(helmet, {
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com", "https://cdnjs.cloudflare.com"],
       scriptSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", "data:", "https:"], // Imagens externas permitidas (ex: avatares)
-      connectSrc: ["'self'", "https://icon-backend-v2.vercel.app"], // Ajuste para sua API
+      imgSrc: ["'self'", "data:", "https:"],
+      connectSrc: ["'self'", "https://icon-backend-v2.vercel.app"],
       fontSrc: ["'self'", "https://fonts.gstatic.com", "https://cdnjs.cloudflare.com"],
       objectSrc: ["'none'"],
       mediaSrc: ["'self'"],
-      frameSrc: ["'self'", "https://maps.google.com/", "https://www.google.com/"], // Apenas Google Maps
+      frameSrc: ["'self'", "https://maps.google.com/", "https://www.google.com/"],
     },
   },
-  crossOriginEmbedderPolicy: false, // Desabilitar para permitir recursos externos
+  crossOriginEmbedderPolicy: false,
   crossOriginResourcePolicy: { policy: 'cross-origin' },
   hsts: {
-    maxAge: 31536000, // 1 ano
+    maxAge: 31536000,
     includeSubDomains: true,
     preload: true
   },
@@ -90,7 +86,7 @@ app.register(import('@fastify/jwt'), {
 });
 
 app.register(import('@fastify/cookie'), {
-  secret: env.JWT_SECRET, // Use strong secret for signed cookies
+  secret: env.JWT_SECRET,
   hook: 'onRequest',
   parseOptions: {}
 });
@@ -100,7 +96,7 @@ app.register(authorizationPlugin);
 
 
 
-// Rate Limiting (Redis configured in config/rate-limit.ts)
+
 app.register(setupRateLimit);
 
 

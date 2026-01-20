@@ -112,7 +112,6 @@ const barberSchema = new mongoose_1.Schema({
 }, {
     timestamps: true
 });
-// Middleware for password hashing and setting first user as admin
 barberSchema.pre('save', async function () {
     if (this.isModified('password')) {
         this.password = await bcryptjs_1.default.hash(this.password, 12);

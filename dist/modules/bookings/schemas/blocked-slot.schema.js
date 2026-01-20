@@ -4,7 +4,7 @@ exports.blockedSlotIdParamSchema = exports.blockedSlotFilterSchema = exports.cre
 const zod_1 = require("zod");
 exports.createBlockedSlotSchema = zod_1.z.object({
     barberId: zod_1.z.string(),
-    date: zod_1.z.string().datetime(), // ISO string
+    date: zod_1.z.string().datetime(),
     startTime: zod_1.z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
     endTime: zod_1.z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
     reason: zod_1.z.enum(['lunch', 'break', 'meeting', 'personal', 'maintenance', 'other']),

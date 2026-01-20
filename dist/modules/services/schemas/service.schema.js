@@ -14,10 +14,10 @@ exports.createServiceSchema = zod_1.z.object({
 });
 exports.updateServiceSchema = exports.createServiceSchema.partial();
 exports.serviceIdparamSchema = zod_1.z.object({
-    serviceId: zod_1.z.string(), // We can add regex for ObjectId validation here if needed
+    serviceId: zod_1.z.string(),
 });
 exports.serviceFilterSchema = zod_1.z.object({
-    isActive: zod_1.z.coerce.boolean().optional(), // fastify-zod coerces strings active=true to boolean automatically if configured? Wait, I need to check coerce in route.
+    isActive: zod_1.z.coerce.boolean().optional(),
     category: zod_1.z.string().optional(),
     name: zod_1.z.string().optional(),
 });

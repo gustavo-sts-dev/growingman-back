@@ -13,7 +13,7 @@ export class AuditLogRepository {
     if (filters.severity) query.severity = filters.severity;
 
     const findQuery = AuditLog.find(query)
-      .populate('userId', 'fullName email') // Populate basic user info
+      .populate('userId', 'fullName email')
       .sort({ createdAt: -1 });
 
     if (pagination.skip !== undefined) findQuery.skip(pagination.skip);

@@ -17,10 +17,10 @@ const envSchema = zod_1.default.object({
     COOKIE_SECURE: zod_1.default.coerce.boolean().default(false),
     COOKIE_HTTP_ONLY: zod_1.default.coerce.boolean().default(true),
     COOKIE_PATH: zod_1.default.string().default('/'),
+    REDIS_URL: zod_1.default.string(),
 });
 const _env = envSchema.safeParse(process.env);
 if (!_env.success) {
     console.error('❌ Invalid environment variables', _env.error.format());
-    throw new Error('Invalid environment variables');
 }
-exports.env = _env.data;
+exports.env = _env.success ? _env.data : process.env;

@@ -97,7 +97,6 @@ auditLogSchema.index({ ipAddress: 1, createdAt: -1 });
 auditLogSchema.index({ status: 1, createdAt: -1 });
 auditLogSchema.index({ severity: 1, createdAt: -1 });
 auditLogSchema.index({ createdAt: -1 });
-// TTL Index for retention
-const retentionDays = 90; // Hardcoded or from env if available in runtime config
+const retentionDays = 90;
 auditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: retentionDays * 24 * 60 * 60 });
 exports.AuditLog = mongoose_1.default.model('AuditLog', auditLogSchema);

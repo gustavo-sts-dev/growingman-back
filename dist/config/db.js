@@ -6,7 +6,6 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.connectDB = connectDB;
 const mongoose_1 = __importDefault(require("mongoose"));
 const env_1 = require("./env");
-// Cache the connection promise for serverless environments
 let cachedPromise = null;
 async function connectDB() {
     if (cachedPromise) {
@@ -23,6 +22,6 @@ async function connectDB() {
     }
     catch (error) {
         console.error('❌ MongoDB connection error:', error);
-        process.exit(1);
+        throw error;
     }
 }

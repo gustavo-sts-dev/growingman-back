@@ -22,15 +22,10 @@ class DashboardController {
     async getOverview(req, reply) {
         const query = req.query;
         let { timeRange, barberId } = query;
-        // Authorization Check: Non-admins can only see their own data
         const user = req.user;
-        // Explicitly check for admin role. If not admin, force their own ID.
-        // Assuming user.id or user._id is available.
         if (user && user.role !== 'admin') {
             barberId = user.id || user._id;
         }
-        // If admin didn't send barberId (or sent empty string), it remains undefined (Show All)
-        // If admin SENT a barberId, it is used.
         const result = await dashboard_service_1.dashboardService.getOverviewStats(timeRange, barberId);
         return reply.send(result);
     }

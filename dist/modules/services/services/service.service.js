@@ -34,10 +34,6 @@ class ServiceService {
         const service = await service_repository_1.serviceRepository.findById(id);
         if (!service)
             throw new AppError_1.AppError('Service not found', 404);
-        // Check for active bookings here (need BookRepository, implementing later)
-        // For now, assuming no bookings check or using a placeholder
-        // const hasBookings = await bookRepository.countActiveByServiceId(id);
-        // if (hasBookings > 0) throw new AppError('Service has active bookings', 400);
         await service_repository_1.serviceRepository.delete(id);
     }
 }

@@ -14,9 +14,7 @@ export class BookingRepository {
     return await Booking.findByIdAndUpdate(id, data, { new: true });
   }
 
-  /**
-   * Find overlapping booking for a specific barber
-   */
+
   async findOverlapping(barberId: string, date: Date, time: string) {
     const startOfDay = new Date(date);
     startOfDay.setHours(0, 0, 0, 0);
@@ -26,7 +24,7 @@ export class BookingRepository {
     return await Booking.findOne({
       barberId,
       date: { $gte: startOfDay, $lte: endOfDay },
-      time, // Assuming exact match time slots for now. If duration variability matters for overlap, logic needs to be more complex.
+      time,
       status: { $in: ['pending', 'confirmed'] }
     });
   }
@@ -37,16 +35,14 @@ export class BookingRepository {
     if (filters.barberId) query.barberId = filters.barberId;
     if (filters.status) query.status = filters.status;
 
-    // Support both specific date and date range
+
     if (filters.date) {
-      // If date is already an object with $gte/$lte, use it directly
+
       if (typeof filters.date === 'object' && (filters.date.$gte || filters.date.$lte)) {
         query.date = filters.date;
       } else {
-        // Otherwise treat as specific date in Brazil Timezone
-        // We append the timezone offset -03:00 to ensure we capture the full day in local time.
-        // E.g. 2026-01-31 becomes 2026-01-31T00:00:00-03:00 -> 2026-01-31T03:00:00Z
-        const dateStr = filters.date.toString().split('T')[0]; // Ensure we have YYYY-MM-DD
+
+        const dateStr = filters.date.toString().split('T')[0];
 
         const start = new Date(`${dateStr}T00:00:00.000-03:00`);
         const end = new Date(`${dateStr}T23:59:59.999-03:00`);
