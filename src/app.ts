@@ -3,7 +3,7 @@ import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
 import fastifySwagger from '@fastify/swagger';
 import fastifySwaggerUi from '@fastify/swagger-ui';
-import { serializerCompiler, validatorCompiler, jsonSchemaTransform, ZodTypeProvider } from 'fastify-type-provider-zod';
+import { serializerCompiler, validatorCompiler, ZodTypeProvider } from 'fastify-type-provider-zod';
 import { env } from './config/env';
 import { serviceRoutes } from './modules/services/routes';
 import { barberRoutes } from './modules/barbers/routes';
@@ -94,11 +94,7 @@ app.register(import('@fastify/cookie'), {
 app.register(authPlugin);
 app.register(authorizationPlugin);
 
-
-
-
 app.register(setupRateLimit);
-
 
 if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {
@@ -116,9 +112,8 @@ if (env.NODE_ENV !== 'production') {
             bearerFormat: 'JWT',
           },
         },
-      },
+      }
     },
-    transform: jsonSchemaTransform,
   });
 
   app.register(fastifySwaggerUi, {

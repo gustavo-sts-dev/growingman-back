@@ -25,7 +25,8 @@ export async function authRoutes(app: FastifyInstance) {
     schema: {
       tags: ['Auth'],
       summary: 'Refresh access token',
-      body: refreshTokenSchema,
+      // Body validation removed to allow cookie-only requests (Content-Length: 0)
+      // body: refreshTokenSchema, 
       response: {
         200: refreshResponseSchema
       }
