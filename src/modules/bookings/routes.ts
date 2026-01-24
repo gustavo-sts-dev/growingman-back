@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { bookingController } from './controllers/booking.controller';
+import { blockedSlotController } from './controllers/blocked-slot.controller';
 import { createBookingSchema, updateBookingStatusSchema, bookingFilterSchema, bookingIdParamSchema } from './schemas/booking.schema';
 import z from 'zod';
 
@@ -101,10 +102,7 @@ export async function bookingRoutes(app: FastifyInstance) {
       summary: 'Block a time slot',
       security: [{ bearerAuth: [] }]
     }
-  }, async (req: FastifyRequest, reply: FastifyReply) => {
-    const { blockedSlotController } = await import('./controllers/blocked-slot.controller');
-    return blockedSlotController.create(req, reply);
-  });
+  }, blockedSlotController.create);
 
   app.withTypeProvider<ZodTypeProvider>().get('/blocked-slots', {
     onRequest: [app.authenticate],
@@ -113,10 +111,7 @@ export async function bookingRoutes(app: FastifyInstance) {
       summary: 'List blocked slots',
       security: [{ bearerAuth: [] }]
     }
-  }, async (req: FastifyRequest, reply: FastifyReply) => {
-    const { blockedSlotController } = await import('./controllers/blocked-slot.controller');
-    return blockedSlotController.list(req, reply);
-  });
+  }, blockedSlotController.list);
 
   app.withTypeProvider<ZodTypeProvider>().delete('/blocked-slots/:id', {
     onRequest: [app.authenticate],

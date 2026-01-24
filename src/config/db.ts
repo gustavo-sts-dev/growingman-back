@@ -5,7 +5,7 @@ import { env } from './env';
 let cachedPromise: Promise<typeof mongoose> | null = null;
 
 export async function connectDB() {
-  if (cachedPromise) {
+  if (cachedPromise && mongoose.connection.readyState === 1) {
     return cachedPromise;
   }
 

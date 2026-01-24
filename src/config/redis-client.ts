@@ -1,9 +1,7 @@
 import Redis from 'ioredis';
 import { env } from './env';
 
-
 let redisClient: Redis | undefined;
-
 
 if (env.REDIS_URL) {
   // ioredis constructor automatically handles connection

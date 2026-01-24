@@ -1,5 +1,8 @@
-import { Booking, IBooking } from '../models/booking.model';
-import mongoose from 'mongoose';
+import {
+  getBrazilianDayEnd,
+  parseBrazilianDate,
+} from "@/shared/utils/timezone";
+import { Booking, IBooking } from "../models/booking.model";
 
 export class BookingRepository {
   async create(data: Partial<IBooking>) {
@@ -7,13 +10,16 @@ export class BookingRepository {
   }
 
   async findById(id: string) {
-    return await Booking.findById(id).populate('serviceId').populate('barberId', 'fullName');
+    // Adicionado .lean() para performance em leitura simples
+    return await Booking.findById(id)
+      .populate("serviceId")
+      .populate("barberId", "fullName")
+      .lean();
   }
 
   async update(id: string, data: Partial<IBooking>) {
-    return await Booking.findByIdAndUpdate(id, data, { new: true });
+    return await Booking.findByIdAndUpdate(id, data, { new: true }).lean();
   }
-
 
   async findOverlapping(barberId: string, date: Date, time: string) {
     const startOfDay = new Date(date);
@@ -21,32 +27,36 @@ export class BookingRepository {
     const endOfDay = new Date(date);
     endOfDay.setHours(23, 59, 59, 999);
 
+    // Adicionado .select('_id') pois só precisamos saber se existe, e .lean()
     return await Booking.findOne({
       barberId,
       date: { $gte: startOfDay, $lte: endOfDay },
       time,
-      status: { $in: ['pending', 'confirmed'] }
-    });
+      status: { $in: ["pending", "confirmed"] },
+    })
+      .select("_id")
+      .lean();
   }
 
-  async findAll(filters: any = {}, pagination: { skip?: number, limit?: number } = {}) {
+  async findAll(
+    filters: any = {},
+    pagination: { skip?: number; limit?: number } = {},
+  ) {
     const query: any = {};
 
     if (filters.barberId) query.barberId = filters.barberId;
     if (filters.status) query.status = filters.status;
 
-
     if (filters.date) {
-
-      if (typeof filters.date === 'object' && (filters.date.$gte || filters.date.$lte)) {
+      if (
+        typeof filters.date === "object" &&
+        (filters.date.$gte || filters.date.$lte)
+      ) {
         query.date = filters.date;
       } else {
-
-        const dateStr = filters.date.toString().split('T')[0];
-
-        const start = new Date(`${dateStr}T00:00:00.000-03:00`);
-        const end = new Date(`${dateStr}T23:59:59.999-03:00`);
-
+        const dateStr = filters.date.toString().split("T")[0];
+        const start = parseBrazilianDate(dateStr);
+        const end = getBrazilianDayEnd(start);
         query.date = { $gte: start, $lte: end };
       }
     }
@@ -56,24 +66,26 @@ export class BookingRepository {
     }
 
     if (filters.search) {
-      const searchRegex = new RegExp(filters.search, 'i');
+      const searchRegex = new RegExp(filters.search, "i");
       query.$or = [
         { customerName: searchRegex },
-        { customerPhone: searchRegex }
+        { customerPhone: searchRegex },
       ];
     }
 
+    // Adicionado .lean() para acelerar a listagem e reduzir uso de memória
     const findQuery = Booking.find(query)
-      .populate('serviceId', 'name duration price')
-      .populate('barberId', 'fullName')
-      .sort({ date: -1, time: -1 });
+      .populate("serviceId", "name duration price")
+      .populate("barberId", "fullName")
+      .sort({ date: -1, time: -1 })
+      .lean();
 
     if (pagination.skip !== undefined) findQuery.skip(pagination.skip);
     if (pagination.limit !== undefined) findQuery.limit(pagination.limit);
 
     const [data, total] = await Promise.all([
       findQuery,
-      Booking.countDocuments(query)
+      Booking.countDocuments(query),
     ]);
 
     return { data, total };

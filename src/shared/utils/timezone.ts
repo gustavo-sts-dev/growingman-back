@@ -1,8 +1,4 @@
-
-
-
 export function getBrazilianYMD(date: Date = new Date()): string {
-
   const parts = new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo',
     year: 'numeric',
@@ -19,7 +15,6 @@ export function getBrazilianYMD(date: Date = new Date()): string {
 
 
 export function parseBrazilianDate(dateString: string): Date {
-
   return new Date(`${dateString}T00:00:00.000-03:00`);
 }
 
