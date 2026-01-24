@@ -18,7 +18,12 @@ import { authPlugin } from './shared/plugins/auth';
 import { authorizationPlugin } from './shared/plugins/authorization';
 import { setupRateLimit } from './config/rate-limit';
 
-export const app = fastify().withTypeProvider<ZodTypeProvider>();
+export const app = fastify({
+  logger: {
+    enabled: true,
+    level: env.NODE_ENV === 'production' ? 'error' : 'info',
+  },
+}).withTypeProvider<ZodTypeProvider>();
 
 app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
