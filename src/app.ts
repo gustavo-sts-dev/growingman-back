@@ -16,7 +16,7 @@ import { auditLogRoutes } from './modules/audit-logs/routes';
 import { errorHandler } from './shared/errors/errorHandler';
 import { authPlugin } from './shared/plugins/auth';
 import { authorizationPlugin } from './shared/plugins/authorization';
-import { setupRateLimit } from './config/rate-limit';
+// import { setupRateLimit } from './config/rate-limit';
 
 export const app = fastify({
   logger: {
@@ -99,7 +99,7 @@ app.register(import('@fastify/cookie'), {
 app.register(authPlugin);
 app.register(authorizationPlugin);
 
-app.register(setupRateLimit);
+// app.register(setupRateLimit);
 
 if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {
