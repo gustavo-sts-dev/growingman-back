@@ -31,8 +31,7 @@ const auditLogSchema = new Schema<IAuditLog>({
       'data_access',
       'data_modification',
       'permission_change',
-      'rate_limit_exceeded',
-      'csrf_validation_failed'
+      'rate_limit_exceeded'
     ]
   },
   userId: {
