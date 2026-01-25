@@ -34,7 +34,6 @@ export async function authRoutes(app: FastifyInstance) {
   }, authController.refresh);
 
   app.withTypeProvider<ZodTypeProvider>().post('/logout', {
-    onRequest: [app.authenticate],
     schema: {
       tags: ['Auth'],
       summary: 'User logout',
