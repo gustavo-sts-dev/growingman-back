@@ -71,8 +71,12 @@ const bookingSchema = new Schema<IBooking>({
 
 bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true });
 bookingSchema.index({ customerPhone: 1 });
-bookingSchema.index({ date: 1, status: 1 });
-bookingSchema.index({ barberId: 1, status: 1 });
+bookingSchema.index({ customerName: 1 }); // Busca por nome de cliente
+bookingSchema.index({ date: 1 }); // Filtros por data puros
+bookingSchema.index({ status: 1 }); // Filtros por status puros (admin)
+bookingSchema.index({ barberId: 1, status: 1, paymentStatus: 1, date: 1 }); // Índice geral para admin
+bookingSchema.index({ date: 1, status: 1, barberId: 1, totalPrice: 1, time: 1 }); // Otimização Dashboard (Visão Geral)
+bookingSchema.index({ barberId: 1, date: 1, status: 1, totalPrice: 1, time: 1 }); // Otimização Dashboard (Visão Barbeiro)
 bookingSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 bookingSchema.pre('save', async function () {

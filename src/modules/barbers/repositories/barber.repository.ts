@@ -109,7 +109,7 @@ export class BarberRepository {
       ];
     }
     const findQuery = Barber.find(query)
-      .select("-password -commissionPercentage")
+      .select("-password -commissionPercentage -profileImage")
       .sort({ fullName: 1 }).lean();
     if (pagination.skip !== undefined) findQuery.skip(pagination.skip);
     if (pagination.limit !== undefined) findQuery.limit(pagination.limit);

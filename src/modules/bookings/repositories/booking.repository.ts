@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import {
   getBrazilianDayEnd,
   parseBrazilianDate,
@@ -44,8 +45,18 @@ export class BookingRepository {
   ) {
     const query: any = {};
 
-    if (filters.barberId) query.barberId = filters.barberId;
-    if (filters.status) query.status = filters.status;
+
+    if (filters.barberId) {
+      try {
+        query.barberId = new mongoose.Types.ObjectId(filters.barberId);
+      } catch (e) {
+        query.barberId = filters.barberId;
+      }
+    }
+
+    if (filters.status && filters.status !== "all") {
+      query.status = filters.status;
+    }
 
     if (filters.date) {
       if (

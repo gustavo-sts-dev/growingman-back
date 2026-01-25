@@ -103,6 +103,11 @@ const barberSchema = new Schema<IBarber>({
   timestamps: true
 });
 
+// Índices para listagem e busca
+barberSchema.index({ fullName: 1 });
+barberSchema.index({ isActive: 1 });
+barberSchema.index({ role: 1 });
+
 
 barberSchema.pre('save', async function () {
   if (this.isModified('password')) {

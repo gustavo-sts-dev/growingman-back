@@ -29,8 +29,9 @@ export class BookingController {
   list = async (req: FastifyRequest, reply: FastifyReply) => {
     // PERFORMANCE: Otimização de tipagem para evitar 'any' e agilizar o acesso ao role
     const user = req.user as { id: string; role: string };
+    const filters = req.query as z.infer<typeof bookingFilterSchema>;
     const result = await bookingService.list(
-      req.query as z.infer<typeof bookingFilterSchema>,
+      filters,
       user,
     );
     return reply.send(result);
@@ -84,6 +85,7 @@ export class BookingController {
       page?: number;
       limit?: number;
       search?: string;
+      barberId?: string;
     };
 
     const result = await bookingService.getCustomers(
@@ -91,6 +93,7 @@ export class BookingController {
         page: query.page || 1,
         limit: query.limit || 20,
         search: query.search,
+        barberId: query.barberId,
       },
       user,
     );

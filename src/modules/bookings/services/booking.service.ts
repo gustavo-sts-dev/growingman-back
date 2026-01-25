@@ -203,15 +203,20 @@ export class BookingService {
   }
 
   async getCustomers(
-    params: { page: number; limit: number; search?: string },
+    params: { page: number; limit: number; search?: string; barberId?: string },
     user?: any,
   ) {
-    const { page, limit, search } = params;
+    const { page, limit, search, barberId } = params;
     const skip = (page - 1) * limit;
     const matchStage: any = {};
 
+    // Se não for admin, força filtrar pelo próprio ID
     if (user && user.role !== "admin") {
       matchStage.barberId = new mongoose.Types.ObjectId(user.id);
+    }
+    // Se for admin e tiver passado um barberId, filtra por ele
+    else if (barberId) {
+      matchStage.barberId = new mongoose.Types.ObjectId(barberId);
     }
 
     if (search) {
@@ -236,7 +241,7 @@ export class BookingService {
           },
         },
       },
-      { $sort: { totalSpent: -1 } },
+      { $sort: { name: 1 } },
       {
         $facet: {
           data: [{ $skip: skip }, { $limit: limit }],

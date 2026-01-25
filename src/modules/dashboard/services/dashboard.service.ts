@@ -202,6 +202,7 @@ export class DashboardService {
                               ? "%Y-%m"
                               : "%Y-%m-%d",
                           date: "$date",
+                          timezone: "America/Sao_Paulo"
                         },
                       },
                       bookings: { $sum: 1 },
@@ -276,12 +277,12 @@ export class DashboardService {
           conversionRate:
             metrics.total > 0
               ? Number(
-                  (
-                    (metrics.completed /
-                      (metrics.total - metrics.cancelled - metrics.noShow)) *
-                    100
-                  ).toFixed(1),
-                )
+                (
+                  (metrics.completed /
+                    (metrics.total - metrics.cancelled - metrics.noShow)) *
+                  100
+                ).toFixed(1),
+              )
               : 0,
         },
         revenue: {
@@ -362,7 +363,7 @@ export class DashboardService {
         totalRevenue: 0,
       };
       const { password, ...safeBarber } = (
-        barber.toObject ? barber.toObject() : barber
+        (barber as any).toObject ? (barber as any).toObject() : barber
       ) as any;
       return { ...safeBarber, stats: bStats };
     });

@@ -5,11 +5,25 @@ import { redisClient, connectRedis } from "./redis-client";
 import { env } from "./env";
 
 export const setupRateLimit = fp(async (app: FastifyInstance) => {
+  let redisForRateLimit = null;
+
   if (env.REDIS_URL) {
     try {
-      await connectRedis();
+      // Tenta conectar com um timeout curto (ex: 2 segundos)
+      // Se demorar mais que isso, assumimos falha e usamos memória para não travar o boot
+      await Promise.race([
+        connectRedis(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error("Redis connection timeout")), 2000)
+        )
+      ]);
+
+      if (redisClient?.status === "ready") {
+        redisForRateLimit = redisClient;
+      }
     } catch (err) {
-      console.error("❌ Failed to connect to Redis for rate limiting:", err);
+      console.warn("⚠️ Redis connection failed or timed out. Falling back to in-memory rate limiting.", err);
+      // Não damos throw aqui para não derrubar o servidor
     }
   }
 
@@ -17,7 +31,7 @@ export const setupRateLimit = fp(async (app: FastifyInstance) => {
     global: true,
     max: 100,
     timeWindow: "1 minute",
-    redis: redisClient?.status === "ready" ? redisClient : null,
+    redis: redisForRateLimit,
     keyGenerator: (request) => request.ip,
     errorResponseBuilder: () => ({
       statusCode: 429,
