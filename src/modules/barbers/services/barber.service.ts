@@ -15,7 +15,7 @@ export class BarberService {
     const { data, total } = await barberRepository.findAll(queryFilters, { skip, limit });
 
     return {
-      barbers: data.map(b => b.toSafeObject()),
+      barbers: data,
       pagination: {
         current: page,
         pages: Math.ceil(total / limit),
@@ -32,23 +32,45 @@ export class BarberService {
     return barber;
   }
 
-  async getStats(barberId: string) {
+  async getStats(barberId: string, filters?: { startDate?: string; endDate?: string }) {
     const barber = await barberRepository.findById(barberId);
     if (!barber) throw new AppError('Barber not found', 404);
 
-    const currentYearStart = new Date(new Date().getFullYear(), 0, 1);
+    let start: Date;
+    let end: Date;
 
-    // Total bookings (for the specific barber)
+    if (filters?.startDate && filters?.endDate) {
+      // Assuming format YYYY-MM-DD
+      start = new Date(filters.startDate);
+      // Ajuste para garantir início do dia (considerando UTC/Local)
+      // Uma abordagem segura se vier YYYY-MM-DD é adicionar T00:00:00 se não tiver hora
+      if (!filters.startDate.includes('T')) {
+        start = new Date(`${filters.startDate}T00:00:00`);
+      }
+
+      end = new Date(filters.endDate);
+      if (!filters.endDate.includes('T')) {
+        end = new Date(`${filters.endDate}T23:59:59.999`);
+      }
+    } else {
+      const now = new Date();
+      start = new Date(now.getFullYear(), now.getMonth(), 1); // 1st day of current month
+      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999); // last day of current month
+    }
+
+    const dateFilter = { $gte: start, $lte: end };
+
+    // Total bookings (for the specific barber within range)
     const totalBookings = await bookingRepository.count({
       barberId,
-      date: { $gte: currentYearStart }
+      date: dateFilter
     });
 
     // Completed bookings
     const completedBookings = await bookingRepository.count({
       barberId,
       status: 'completed',
-      date: { $gte: currentYearStart }
+      date: dateFilter
     });
 
     // Paid bookings
@@ -56,7 +78,7 @@ export class BarberService {
       barberId,
       status: 'completed',
       paymentStatus: 'paid',
-      date: { $gte: currentYearStart }
+      date: dateFilter
     });
 
     // Total revenue for this barber
@@ -66,14 +88,14 @@ export class BarberService {
           barberId: barber._id,
           status: 'completed',
           paymentStatus: 'paid',
-          date: { $gte: currentYearStart }
+          date: dateFilter
         }
       },
       { $group: { _id: null, total: { $sum: '$totalPrice' } } }
     ]);
 
     const totalRevenue = revenueResult[0]?.total || 0;
-    const commissionRate = barber.commissionPercentage / 100;
+    const commissionRate = barber.role === 'admin' ? 0 : (barber.commissionPercentage / 100);
     const adminEarnings = totalRevenue * commissionRate;
     const barberEarnings = totalRevenue - adminEarnings;
 
@@ -81,24 +103,14 @@ export class BarberService {
 
     // If requesting stats for an admin, calculate the total commission collected from all other barbers
     if (barber.role === 'admin') {
-      const { data: allBarbers } = await barberRepository.findAll({ role: 'barber' } as any); // explicit cast if needed or just filter
-      // Note: 'findAll' might not support 'role' in filter directly if not implemented in repo, 
-      // but based on 'dashboardService' usage, it accepts filters. 
-      // Checking dashboardService: 'barberRepository.findAll({ isActive: true })'.
-      // If repo uses simple spread, it works.
-
-      // We need to calculate commission for each barber
-      // This might be heavy if many bookings, but for now we iterate barbers and aggregate bookings for each.
-      // Optimization: Single aggregation for all bookings, grouped by barberId.
+      const { data: allBarbers } = await barberRepository.findAll({ role: 'barber' } as any);
 
       const allBarbersRevenue = await bookingRepository.aggregate([
         {
           $match: {
             status: 'completed',
             paymentStatus: 'paid',
-            date: { $gte: currentYearStart },
-            // We want only non-admin barbers. 
-            // Better to filter by barber IDs we found or just filter the results.
+            date: dateFilter,
             barberId: { $in: allBarbers.map(b => b._id) }
           }
         },
@@ -110,7 +122,6 @@ export class BarberService {
         }
       ]);
 
-      // Map back to barbers to apply their specific commission rates
       networkTotalCommission = allBarbersRevenue.reduce((acc, curr) => {
         const b = allBarbers.find(barber => barber._id.toString() === curr._id.toString());
         if (b) {
@@ -129,7 +140,11 @@ export class BarberService {
       barberEarnings,
       adminEarnings,
       commissionPercentage: barber.commissionPercentage,
-      networkTotalCommission: barber.role === 'admin' ? networkTotalCommission : undefined
+      networkTotalCommission: barber.role === 'admin' ? networkTotalCommission : undefined,
+      period: {
+        start,
+        end
+      }
     };
   }
 

@@ -6,6 +6,7 @@ import {
   getBrazilianDayStart,
   getBrazilianDayEnd,
 } from "../../../shared/utils/timezone";
+import { settingRepository } from "@/modules/settings/repositories/setting.repository";
 
 export class BarberRepository {
   async findById(id: string) {
@@ -91,6 +92,7 @@ export class BarberRepository {
       balance: barberStats.monthRevenue,
       monthBookings: barberStats.monthBookings,
       todayBookings: barberStats.todayBookings,
+      commissionPercentage: await settingRepository.getValue("commissionPercentage") as number,
     };
   }
 
@@ -107,14 +109,20 @@ export class BarberRepository {
       ];
     }
     const findQuery = Barber.find(query)
-      .select("-password")
-      .sort({ fullName: 1 });
+      .select("-password -commissionPercentage")
+      .sort({ fullName: 1 }).lean();
     if (pagination.skip !== undefined) findQuery.skip(pagination.skip);
     if (pagination.limit !== undefined) findQuery.limit(pagination.limit);
-    const [data, total] = await Promise.all([
+    const [barbers, commissionPercentage, total] = await Promise.all([
       findQuery,
+      settingRepository.getValue("commissionPercentage"),
       Barber.countDocuments(query),
     ]);
+
+    const data = barbers.map((barber) => {
+      return { ...barber, commissionPercentage: commissionPercentage as number };
+    });
+
     return { data, total };
   }
 

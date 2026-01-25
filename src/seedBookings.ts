@@ -30,12 +30,20 @@ async function generateTestData() {
     console.log(`📊 Gerando dados para ${barbers.length} barbeiros...`);
 
     for (const barber of barbers) {
-      let startHour = 8;
+      const slotsPerDay = 24; // 8:00 às 20:00 (12h * 2 slots/h)
+      const startHour = 8;
 
-      for (let i = 0; i < 20; i++) {
-        const hour = Math.floor(startHour + i * 0.5);
-        const minutes = i % 2 === 0 ? "00" : "30";
+      for (let i = 0; i < 200; i++) {
+        // Calcula o deslocamento de dias e o slot dentro do dia
+        const dayOffset = Math.floor(i / slotsPerDay);
+        const slotIndex = i % slotsPerDay;
+
+        const hour = Math.floor(startHour + slotIndex * 0.5);
+        const minutes = slotIndex % 2 === 0 ? "00" : "30";
         const timeStr = `${hour.toString().padStart(2, "0")}:${minutes}`;
+
+        const bookingDate = new Date(today);
+        bookingDate.setDate(today.getDate() + dayOffset);
 
         const randomService =
           services[Math.floor(Math.random() * services.length)];
@@ -45,7 +53,7 @@ async function generateTestData() {
           customerPhone: `119${Math.floor(10000000 + Math.random() * 90000000)}`,
           barberId: barber._id,
           serviceId: randomService._id,
-          date: today,
+          date: bookingDate,
           time: timeStr,
           totalPrice: randomService.price,
           status: i % 5 === 0 ? "completed" : "confirmed",
@@ -54,6 +62,7 @@ async function generateTestData() {
         });
       }
     }
+
 
     // 4. Inserção em massa (Bulk Insert)
     console.log(`🚀 Inserindo ${testBookings.length} agendamentos...`);

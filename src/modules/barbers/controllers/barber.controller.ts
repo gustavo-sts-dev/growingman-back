@@ -15,9 +15,10 @@ export class BarberController {
     return reply.send(result);
   }
 
-  async getStats(req: FastifyRequest<{ Params: { barberId: string } }>, reply: FastifyReply) {
+  async getStats(req: FastifyRequest<{ Params: { barberId: string }; Querystring: { startDate?: string; endDate?: string } }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    const result = await barberService.getStats(barberId);
+    const { startDate, endDate } = req.query;
+    const result = await barberService.getStats(barberId, { startDate, endDate });
     return reply.send(result);
   }
 
@@ -28,14 +29,14 @@ export class BarberController {
 
   async update(req: FastifyRequest<{ Params: { barberId: string }; Body: z.infer<typeof updateBarberSchema> }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    const currentUserId = undefined;
+    const currentUserId = req.user?.id;
     const result = await barberService.update(barberId, req.body, currentUserId);
     return reply.send(result);
   }
 
   async delete(req: FastifyRequest<{ Params: { barberId: string } }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    const currentUserId = undefined;
+    const currentUserId = req.user?.id;
     await barberService.delete(barberId, currentUserId);
     return reply.code(204).send();
   }
