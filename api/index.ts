@@ -1,5 +1,6 @@
-import { app } from '../src/app';
-import { connectDB } from '../src/config/db';
+import "tsconfig-paths/register";
+import { app } from "../src/app";
+import { connectDB } from "../src/config/db";
 
 // Cache database connection
 let isDbConnected = false;
@@ -13,19 +14,21 @@ export default async function handler(req: any, res: any) {
     }
 
     await app.ready();
-    app.server.emit('request', req, res);
+    app.server.emit("request", req, res);
   } catch (error: any) {
-    console.error('SERVER ERROR:', error);
+    console.error("SERVER ERROR:", error);
 
     res.statusCode = 500;
-    res.setHeader('Content-Type', 'application/json');
+    res.setHeader("Content-Type", "application/json");
 
-    const isDev = process.env.NODE_ENV === 'development';
+    const isDev = process.env.NODE_ENV === "development";
 
-    res.end(JSON.stringify({
-      error: 'Internal Server Error',
-      message: isDev ? error.message : 'System error',
-      stack: isDev ? error.stack : undefined
-    }));
+    res.end(
+      JSON.stringify({
+        error: "Internal Server Error",
+        message: isDev ? error.message : "System error",
+        stack: isDev ? error.stack : undefined,
+      }),
+    );
   }
 }
