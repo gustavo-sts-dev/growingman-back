@@ -7,12 +7,10 @@ import { getBrazilianDayStart } from "./shared/utils/timezone";
 
 async function generateTestData() {
   try {
-    // 1. GARANTIR CONEXÃO ANTES DE OPERAR
     console.log("⏳ Conectando ao MongoDB...");
     await mongoose.connect(env.MONGODB_URI);
     console.log("✅ Conectado com sucesso.");
 
-    // 2. Busca barbeiros e serviços existentes
     const barbers = await Barber.find({ isActive: true });
     const services = await Service.find({ isActive: true });
 

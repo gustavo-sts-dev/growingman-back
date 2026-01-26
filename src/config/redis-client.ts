@@ -4,14 +4,21 @@ import { env } from './env';
 let redisClient: Redis | undefined;
 
 if (env.REDIS_URL) {
-  // ioredis constructor automatically handles connection
   redisClient = new Redis(env.REDIS_URL, {
     lazyConnect: true,
     maxRetriesPerRequest: null,
     retryStrategy(times) {
-      if (times > 10) return null;
-      return Math.min(times * 50, 2000);
+      if (times > 3) {
+        console.error('❌ Redis: Limite de retentativas atingido. Desistindo...');
+        return null;
+      }
+      return times * 200;
     },
+    reconnectOnError: (err) => {
+      const targetError = 'READONLY';
+      if (err.message.includes(targetError)) return true;
+      return false;
+    }
   });
 
   redisClient.on('error', (err) => console.error('❌ Redis Client Error', err));

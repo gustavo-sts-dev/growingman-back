@@ -1,0 +1,254 @@
+import { google } from 'googleapis';
+import { AppError } from '../errors/AppError';
+
+type OAuth2Client = InstanceType<typeof google.auth.OAuth2>;
+
+interface ICalendarEvent {
+  summary: string;
+  description?: string;
+  startDateTime: Date;
+  endDateTime: Date;
+  attendees?: string[];
+}
+
+export class GoogleCalendarService {
+  private oauth2Client: OAuth2Client;
+
+  constructor() {
+    this.oauth2Client = new google.auth.OAuth2(
+      process.env.GOOGLE_CLIENT_ID,
+      process.env.GOOGLE_CLIENT_SECRET,
+      process.env.GOOGLE_REDIRECT_URI
+    );
+  }
+
+  /**
+   * Gera URL de autorização OAuth para o barbeiro conectar sua conta Google
+   */
+  getAuthUrl(): string {
+    const scopes = [
+      'https://www.googleapis.com/auth/calendar',
+      'https://www.googleapis.com/auth/calendar.events'
+    ];
+
+    return this.oauth2Client.generateAuthUrl({
+      access_type: 'offline',
+      scope: scopes,
+      prompt: 'consent' // Força refresh token
+    });
+  }
+
+  /**
+   * Troca o código de autorização por tokens de acesso
+   */
+  async getTokensFromCode(code: string): Promise<{
+    accessToken: string;
+    refreshToken: string;
+  }> {
+    try {
+      const { tokens } = await this.oauth2Client.getToken(code);
+
+      if (!tokens.access_token || !tokens.refresh_token) {
+        throw new AppError('Failed to obtain tokens from Google', 500);
+      }
+
+      return {
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token
+      };
+    } catch (error) {
+      console.error('Error getting tokens from code:', error);
+      throw new AppError('Failed to authenticate with Google', 500);
+    }
+  }
+
+  /**
+   * Atualiza o access token usando o refresh token
+   */
+  private async _refreshAccessToken(refreshToken: string): Promise<string> {
+    try {
+      this.oauth2Client.setCredentials({
+        refresh_token: refreshToken
+      });
+
+      const { credentials } = await this.oauth2Client.refreshAccessToken();
+
+      if (!credentials.access_token) {
+        throw new AppError('Failed to refresh access token', 500);
+      }
+
+      return credentials.access_token;
+    } catch (error) {
+      console.error('Error refreshing access token:', error);
+      throw new AppError('Failed to refresh Google Calendar access', 500);
+    }
+  }
+
+  /**
+   * Configura as credenciais do OAuth2Client
+   */
+  private _setCredentials(accessToken: string, refreshToken: string): void {
+    this.oauth2Client.setCredentials({
+      access_token: accessToken,
+      refresh_token: refreshToken
+    });
+  }
+
+  /**
+   * Cria um evento no Google Calendar do barbeiro
+   */
+  async createEvent(
+    accessToken: string,
+    refreshToken: string,
+    calendarId: string,
+    eventData: ICalendarEvent
+  ): Promise<string | null> {
+    try {
+      // Configura as credenciais
+      this._setCredentials(accessToken, refreshToken);
+
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client });
+
+      const event = {
+        summary: eventData.summary,
+        description: eventData.description,
+        start: {
+          dateTime: eventData.startDateTime.toISOString(),
+          timeZone: 'America/Sao_Paulo'
+        },
+        end: {
+          dateTime: eventData.endDateTime.toISOString(),
+          timeZone: 'America/Sao_Paulo'
+        },
+        attendees: eventData.attendees?.map(email => ({ email })),
+        reminders: {
+          useDefault: false,
+          overrides: [
+            { method: 'popup', minutes: 60 }, // 1 hora antes
+            { method: 'popup', minutes: 15 }  // 15 minutos antes
+          ]
+        }
+      };
+
+      const response = await calendar.events.insert({
+        calendarId: calendarId || 'primary',
+        requestBody: event,
+        sendUpdates: 'all' // Envia notificações para participantes
+      });
+
+      return response.data.id || null;
+    } catch (error: any) {
+      // Se o erro for de autenticação, tenta renovar o token
+      if (error.code === 401 || error.message?.includes('invalid_grant')) {
+        try {
+          const newAccessToken = await this._refreshAccessToken(refreshToken);
+          this._setCredentials(newAccessToken, refreshToken);
+
+          // Tenta criar o evento novamente com o novo token
+          return await this.createEvent(newAccessToken, refreshToken, calendarId, eventData);
+        } catch (refreshError) {
+          console.error('Error refreshing token and creating event:', refreshError);
+          throw new AppError('Google Calendar authentication expired. Please reconnect.', 401);
+        }
+      }
+
+      console.error('Error creating Google Calendar event:', error);
+      // Não lança erro para não quebrar o fluxo de agendamento
+      return null;
+    }
+  }
+
+  /**
+   * Atualiza um evento existente no Google Calendar
+   */
+  async updateEvent(
+    accessToken: string,
+    refreshToken: string,
+    calendarId: string,
+    eventId: string,
+    eventData: Partial<ICalendarEvent>
+  ): Promise<boolean> {
+    try {
+      this._setCredentials(accessToken, refreshToken);
+
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client });
+
+      const event: any = {};
+
+      if (eventData.summary) event.summary = eventData.summary;
+      if (eventData.description) event.description = eventData.description;
+      if (eventData.startDateTime) {
+        event.start = {
+          dateTime: eventData.startDateTime.toISOString(),
+          timeZone: 'America/Sao_Paulo'
+        };
+      }
+      if (eventData.endDateTime) {
+        event.end = {
+          dateTime: eventData.endDateTime.toISOString(),
+          timeZone: 'America/Sao_Paulo'
+        };
+      }
+
+      await calendar.events.update({
+        calendarId: calendarId || 'primary',
+        eventId,
+        requestBody: event
+      });
+
+      return true;
+    } catch (error: any) {
+      if (error.code === 401 || error.message?.includes('invalid_grant')) {
+        try {
+          const newAccessToken = await this._refreshAccessToken(refreshToken);
+          return await this.updateEvent(newAccessToken, refreshToken, calendarId, eventId, eventData);
+        } catch (refreshError) {
+          console.error('Error refreshing token and updating event:', refreshError);
+          return false;
+        }
+      }
+
+      console.error('Error updating Google Calendar event:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Cancela (deleta) um evento do Google Calendar
+   */
+  async deleteEvent(
+    accessToken: string,
+    refreshToken: string,
+    calendarId: string,
+    eventId: string
+  ): Promise<boolean> {
+    try {
+      this._setCredentials(accessToken, refreshToken);
+
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client });
+
+      await calendar.events.delete({
+        calendarId: calendarId || 'primary',
+        eventId,
+        sendUpdates: 'all' // Notifica participantes sobre o cancelamento
+      });
+
+      return true;
+    } catch (error: any) {
+      if (error.code === 401 || error.message?.includes('invalid_grant')) {
+        try {
+          const newAccessToken = await this._refreshAccessToken(refreshToken);
+          return await this.deleteEvent(newAccessToken, refreshToken, calendarId, eventId);
+        } catch (refreshError) {
+          console.error('Error refreshing token and deleting event:', refreshError);
+          return false;
+        }
+      }
+
+      console.error('Error deleting Google Calendar event:', error);
+      return false;
+    }
+  }
+}
+
+export const googleCalendarService = new GoogleCalendarService();

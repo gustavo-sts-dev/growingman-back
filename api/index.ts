@@ -2,12 +2,10 @@ import "tsconfig-paths/register";
 import { app } from "../src/app";
 import { connectDB } from "../src/config/db";
 
-// Cache database connection
 let isDbConnected = false;
 
 export default async function handler(req: any, res: any) {
   try {
-    // Debug: Manually handling connection errors
     if (!isDbConnected) {
       await connectDB();
       isDbConnected = true;

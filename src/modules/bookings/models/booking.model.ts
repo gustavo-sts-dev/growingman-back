@@ -16,6 +16,7 @@ export interface IBooking extends Document {
   paidAt?: Date;
   paidBy?: mongoose.Types.ObjectId;
   reminderSent: boolean;
+  googleCalendarEventId?: string;
   cancelledAt?: Date;
   cancelledBy?: 'customer' | 'barber' | 'admin';
   cancellationReason?: string;
@@ -61,6 +62,7 @@ const bookingSchema = new Schema<IBooking>({
   paidAt: { type: Date },
   paidBy: { type: Schema.Types.ObjectId, ref: 'Barber' },
   reminderSent: { type: Boolean, default: false },
+  googleCalendarEventId: { type: String },
   cancelledAt: { type: Date },
   cancelledBy: { type: String, enum: ['customer', 'barber', 'admin'] },
   cancellationReason: { type: String, trim: true },

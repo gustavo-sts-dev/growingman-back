@@ -17,10 +17,8 @@ export class AuthService {
   ) {
     const { email, password } = credentials;
 
-    // PERFORMANCE: Busca simplificada apenas pelos campos necessários
     const barber = await barberRepository.findByEmail(email);
 
-    // SEGURANÇA: Resposta genérica para evitar enumeração de usuários (User Enumeration)
     if (!barber || !barber.isActive) {
       throw new AppError("E-mail ou senha inválidos", 401);
     }
@@ -30,7 +28,6 @@ export class AuthService {
       throw new AppError("E-mail ou senha inválidos", 401);
     }
 
-    // PERFORMANCE: Execução paralela da atualização de login e geração de tokens
     const [tokenPair] = await Promise.all([
       this.generateTokenPair(barber, userAgent, ipAddress),
       barberRepository.updateLastLogin(barber._id.toString()),
@@ -49,7 +46,6 @@ export class AuthService {
   }
 
   async refresh(token: string, userAgent: string, ipAddress: string) {
-    // SEGURANÇA: Verificação de assinatura ANTES de consultar o banco (economiza IO)
     let decoded: any;
     try {
       decoded = this.app.jwt.verify(token);
@@ -57,20 +53,16 @@ export class AuthService {
       throw new AppError("Sessão expirada ou inválida", 401);
     }
 
-    // PERFORMANCE: Busca do token e do usuário em paralelo
     const [storedToken, barber] = await Promise.all([
       RefreshToken.findOne({ token }),
       barberRepository.findById(decoded.id),
     ]);
 
     if (!storedToken || !barber || !barber.isActive) {
-      // SEGURANÇA: Se o token existe no banco mas a assinatura falhou ou o usuário sumiu,
-      // deletamos por segurança (proteção contra roubo de tokens)
       if (storedToken) await RefreshToken.findByIdAndDelete(storedToken._id);
       throw new AppError("Sessão inválida", 401);
     }
 
-    // PERFORMANCE: Não esperamos o delete do antigo para gerar o novo
     const [tokenPair] = await Promise.all([
       this.generateTokenPair(barber, userAgent, ipAddress),
       RefreshToken.findByIdAndDelete(storedToken._id),
@@ -83,23 +75,19 @@ export class AuthService {
   }
 
   async logout(token: string) {
-    // SEGURANÇA: Decode sem verificação apenas para pegar o exp e evitar processamento inútil
     const decoded: any = this.app.jwt.decode(token);
     if (!decoded) return;
 
-    // PERFORMANCE: Fogo e esqueça (Fire and forget) - Logouts não precisam travar a resposta
     BlacklistedToken.create({
       token,
       reason: "logout",
       expiresAt: new Date(decoded.exp * 1000),
     }).catch((err) => console.error("Erro ao invalidar token:", err));
 
-    // Deleta o refresh token associado se houver
     RefreshToken.deleteOne({ token }).catch(() => {});
   }
 
   async checkAdminExists() {
-    // PERFORMANCE: limit(1) torna a query instantânea no MongoDB
     const count = await barberRepository.count({ role: "admin" });
     return { exists: count > 0 };
   }
@@ -140,7 +128,6 @@ export class AuthService {
 
     barberDoc.password = newer;
 
-    // PERFORMANCE: Invalida todos os refresh tokens ao mudar a senha (Segurança Máxima)
     await Promise.all([
       barberDoc.save(),
       RefreshToken.deleteMany({ barberId: userId }),
@@ -158,7 +145,6 @@ export class AuthService {
       email: barber.email,
     };
 
-    // PERFORMANCE: Assinatura de tokens em paralelo
     const [accessToken, refreshTokenStr] = await Promise.all([
       this.app.jwt.sign({ ...payload, type: "access" }, { expiresIn: "15m" }),
       this.app.jwt.sign(
@@ -190,8 +176,6 @@ export class AuthService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    // PERFORMANCE: Limpeza de sessões antigas de forma atômica
-    // Se o usuário tem mais de 5 sessões, removemos todas as excedentes em uma única operação de banco
     const sessions = await RefreshToken.find({ barberId }).sort({
       createdAt: 1,
     });

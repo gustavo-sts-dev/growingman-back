@@ -20,6 +20,9 @@ export interface IBarber extends Document {
     saturday: { start?: string | null; end?: string | null; isWorking: boolean };
     sunday: { start?: string | null; end?: string | null; isWorking: boolean };
   };
+  googleCalendarId?: string;
+  googleAccessToken?: string;
+  googleRefreshToken?: string;
   registrationDate: Date;
   lastLogin?: Date;
 
@@ -90,6 +93,20 @@ const barberSchema = new Schema<IBarber>({
     friday: { type: workDaySchema, default: { start: '09:00', end: '18:00', isWorking: true } },
     saturday: { type: workDaySchema, default: { start: '09:00', end: '18:00', isWorking: true } },
     sunday: { type: workDaySchema, default: { start: null, end: null, isWorking: false } }
+  },
+  googleCalendarId: {
+    type: String,
+    default: null
+  },
+  googleAccessToken: {
+    type: String,
+    default: null,
+    select: false 
+  },
+  googleRefreshToken: {
+    type: String,
+    default: null,
+    select: false
   },
   registrationDate: {
     type: Date,

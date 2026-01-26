@@ -40,10 +40,9 @@ export class BarberService {
     let end: Date;
 
     if (filters?.startDate && filters?.endDate) {
-      // Assuming format YYYY-MM-DD
+
       start = new Date(filters.startDate);
-      // Ajuste para garantir início do dia (considerando UTC/Local)
-      // Uma abordagem segura se vier YYYY-MM-DD é adicionar T00:00:00 se não tiver hora
+
       if (!filters.startDate.includes('T')) {
         start = new Date(`${filters.startDate}T00:00:00`);
       }
@@ -54,26 +53,23 @@ export class BarberService {
       }
     } else {
       const now = new Date();
-      start = new Date(now.getFullYear(), now.getMonth(), 1); // 1st day of current month
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999); // last day of current month
+      start = new Date(now.getFullYear(), now.getMonth(), 1); 
+      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999); 
     }
 
     const dateFilter = { $gte: start, $lte: end };
 
-    // Total bookings (for the specific barber within range)
     const totalBookings = await bookingRepository.count({
       barberId,
       date: dateFilter
     });
 
-    // Completed bookings
     const completedBookings = await bookingRepository.count({
       barberId,
       status: 'completed',
       date: dateFilter
     });
 
-    // Paid bookings
     const paidBookings = await bookingRepository.count({
       barberId,
       status: 'completed',
@@ -81,7 +77,6 @@ export class BarberService {
       date: dateFilter
     });
 
-    // Total revenue for this barber
     const revenueResult = await bookingRepository.aggregate([
       {
         $match: {
@@ -101,7 +96,6 @@ export class BarberService {
 
     let networkTotalCommission = 0;
 
-    // If requesting stats for an admin, calculate the total commission collected from all other barbers
     if (barber.role === 'admin') {
       const { data: allBarbers } = await barberRepository.findAll({ role: 'barber' } as any);
 

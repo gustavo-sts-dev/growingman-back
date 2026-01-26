@@ -61,7 +61,6 @@ const blacklistedTokenSchema = new Schema<IBlacklistedToken>({
   timestamps: true
 });
 
-// Indexes for cleanup and lookup
 refreshTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 refreshTokenSchema.index({ barberId: 1 });
 

@@ -1,5 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { barberController } from './controllers/barber.controller';
+import { googleCalendarController } from './controllers/google-calendar.controller';
 import { createBarberSchema, updateBarberSchema, barberFilterSchema, barberIdParamSchema } from './schemas/barber.schema';
 
 export async function barberRoutes(app: FastifyInstance) {
@@ -60,5 +61,38 @@ export async function barberRoutes(app: FastifyInstance) {
         security: [{ bearerAuth: [] }]
       },
     }, barberController.delete);
+
+    // Google Calendar routes
+    protectedRoutes.get('/google-calendar/auth-url', {
+      schema: {
+        tags: ['Google Calendar'],
+        summary: 'Get Google Calendar OAuth URL',
+        security: [{ bearerAuth: [] }]
+      },
+    }, googleCalendarController.getAuthUrl);
+
+    protectedRoutes.get('/google-calendar/callback', {
+      schema: {
+        tags: ['Google Calendar'],
+        summary: 'Google Calendar OAuth callback',
+        security: [{ bearerAuth: [] }]
+      },
+    }, googleCalendarController.handleCallback);
+
+    protectedRoutes.get('/google-calendar/status', {
+      schema: {
+        tags: ['Google Calendar'],
+        summary: 'Get Google Calendar connection status',
+        security: [{ bearerAuth: [] }]
+      },
+    }, googleCalendarController.getStatus);
+
+    protectedRoutes.delete('/google-calendar/disconnect', {
+      schema: {
+        tags: ['Google Calendar'],
+        summary: 'Disconnect Google Calendar',
+        security: [{ bearerAuth: [] }]
+      },
+    }, googleCalendarController.disconnect);
   });
 }
