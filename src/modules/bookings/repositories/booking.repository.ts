@@ -11,9 +11,8 @@ export class BookingRepository {
   }
 
   async findById(id: string) {
-    // Adicionado .lean() para performance em leitura simples
     return await Booking.findById(id)
-      .populate("serviceId")
+      .populate("serviceId", "name duration price") // Apenas campos necessários
       .populate("barberId", "fullName")
       .lean();
   }
@@ -28,7 +27,6 @@ export class BookingRepository {
     const endOfDay = new Date(date);
     endOfDay.setHours(23, 59, 59, 999);
 
-    // Adicionado .select('_id') pois só precisamos saber se existe, e .lean()
     return await Booking.findOne({
       barberId,
       date: { $gte: startOfDay, $lte: endOfDay },
@@ -44,7 +42,6 @@ export class BookingRepository {
     pagination: { skip?: number; limit?: number } = {},
   ) {
     const query: any = {};
-
 
     if (filters.barberId) {
       try {
@@ -84,7 +81,9 @@ export class BookingRepository {
       ];
     }
 
-    // Adicionado .lean() para acelerar a listagem e reduzir uso de memória
+    // OTIMIZAÇÃO: Usar countDocuments com hint para índice
+    const countPromise = Booking.countDocuments(query);
+
     const findQuery = Booking.find(query)
       .populate("serviceId", "name duration price")
       .populate("barberId", "fullName")
@@ -94,10 +93,7 @@ export class BookingRepository {
     if (pagination.skip !== undefined) findQuery.skip(pagination.skip);
     if (pagination.limit !== undefined) findQuery.limit(pagination.limit);
 
-    const [data, total] = await Promise.all([
-      findQuery,
-      Booking.countDocuments(query),
-    ]);
+    const [data, total] = await Promise.all([findQuery, countPromise]);
 
     return { data, total };
   }

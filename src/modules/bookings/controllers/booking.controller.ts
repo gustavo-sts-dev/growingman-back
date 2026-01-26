@@ -86,7 +86,9 @@ export class BookingController {
       limit?: number;
       search?: string;
       barberId?: string;
-    };
+    }
+
+    console.log("Query", query)
 
     const result = await bookingService.getCustomers(
       {

@@ -9,6 +9,29 @@ import {
   parseBrazilianDate,
 } from "../../../shared/utils/timezone";
 
+// Cache simples em memória (5 minutos)
+interface CacheEntry {
+  data: any;
+  timestamp: number;
+}
+
+const cache = new Map<string, CacheEntry>();
+const CACHE_TTL = 5 * 60 * 1000; // 5 minutos
+
+function getCached(key: string): any | null {
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.timestamp > CACHE_TTL) {
+    cache.delete(key);
+    return null;
+  }
+  return entry.data;
+}
+
+function setCache(key: string, data: any): void {
+  cache.set(key, { data, timestamp: Date.now() });
+}
+
 export class DashboardService {
   private getDateRange(
     timeRange:
@@ -96,6 +119,11 @@ export class DashboardService {
     barberId?: string,
   ) {
     try {
+      // Cache key baseado nos parâmetros
+      const cacheKey = `overview:${timeRange}:${barberId || "all"}`;
+      const cached = getCached(cacheKey);
+      if (cached) return cached;
+
       const { startDate, endDate } = this.getDateRange(timeRange);
       const todayStart = getBrazilianDayStart();
       const todayEnd = getBrazilianDayEnd();
@@ -108,125 +136,192 @@ export class DashboardService {
       const dateFilter: any = { date: { $gte: startDate, $lte: endDate } };
       if (barberFilterValue) dateFilter.barberId = barberFilterValue;
 
-      const [systemStats, bookingAggregations, recentBookingsData] =
-        await Promise.all([
-          Promise.all([
+      // OTIMIZAÇÃO 1: Executar queries de sistema em paralelo apenas se necessário
+      const systemStatsPromise = barberId
+        ? Promise.resolve([0, 0, 10]) // Se filtrar por barbeiro, não precisa contar todos
+        : Promise.all([
             barberRepository.count(),
             barberRepository.count({ isActive: true }),
             settingRepository.getValue("maxBarbers", 10),
-          ]),
-          bookingRepository.aggregate([
-            { $match: dateFilter },
-            {
-              $facet: {
-                metrics: [
-                  {
-                    $group: {
-                      _id: null,
-                      total: { $sum: 1 },
-                      pendingConfirmed: {
-                        $sum: {
-                          $cond: [
-                            { $in: ["$status", ["pending", "confirmed"]] },
-                            1,
-                            0,
-                          ],
-                        },
+          ]);
+
+      // OTIMIZAÇÃO 2: Agregação única mais eficiente
+      const [systemStats, mainAggregation] = await Promise.all([
+        systemStatsPromise,
+        bookingRepository.aggregate([
+          { $match: dateFilter },
+          {
+            $facet: {
+              // Métricas principais
+              metrics: [
+                {
+                  $group: {
+                    _id: null,
+                    total: { $sum: 1 },
+                    pendingConfirmed: {
+                      $sum: {
+                        $cond: [
+                          { $in: ["$status", ["pending", "confirmed"]] },
+                          1,
+                          0,
+                        ],
                       },
-                      completed: {
-                        $sum: {
-                          $cond: [{ $eq: ["$status", "completed"] }, 1, 0],
-                        },
+                    },
+                    completed: {
+                      $sum: {
+                        $cond: [{ $eq: ["$status", "completed"] }, 1, 0],
                       },
-                      cancelled: {
-                        $sum: {
-                          $cond: [{ $eq: ["$status", "cancelled"] }, 1, 0],
-                        },
+                    },
+                    cancelled: {
+                      $sum: {
+                        $cond: [{ $eq: ["$status", "cancelled"] }, 1, 0],
                       },
-                      noShow: {
-                        $sum: {
-                          $cond: [{ $eq: ["$status", "no-show"] }, 1, 0],
-                        },
+                    },
+                    noShow: {
+                      $sum: { $cond: [{ $eq: ["$status", "no-show"] }, 1, 0] },
+                    },
+                    revenue: {
+                      $sum: {
+                        $cond: [
+                          { $eq: ["$status", "completed"] },
+                          "$totalPrice",
+                          0,
+                        ],
                       },
-                      revenue: {
-                        $sum: {
-                          $cond: [
-                            { $eq: ["$status", "completed"] },
-                            "$totalPrice",
-                            0,
-                          ],
-                        },
-                      },
-                      today: {
-                        $sum: {
-                          $cond: [
-                            {
-                              $and: [
-                                { $gte: ["$date", todayStart] },
-                                { $lte: ["$date", todayEnd] },
-                                // CORREÇÃO: Uso de $not + $in em vez de $nin
-                                {
-                                  $not: {
-                                    $in: ["$status", ["cancelled", "no-show"]],
-                                  },
+                    },
+                    today: {
+                      $sum: {
+                        $cond: [
+                          {
+                            $and: [
+                              { $gte: ["$date", todayStart] },
+                              { $lte: ["$date", todayEnd] },
+                              {
+                                $not: {
+                                  $in: ["$status", ["cancelled", "no-show"]],
                                 },
-                              ],
-                            },
-                            1,
-                            0,
-                          ],
-                        },
+                              },
+                            ],
+                          },
+                          1,
+                          0,
+                        ],
                       },
                     },
                   },
-                ],
-                statusDist: [
-                  { $group: { _id: "$status", count: { $sum: 1 } } },
-                ],
-                popularSlots: [
-                  {
-                    $group: {
-                      _id: { $substr: ["$time", 0, 2] },
-                      count: { $sum: 1 },
-                    },
+                },
+              ],
+              // Distribuição de status
+              statusDist: [{ $group: { _id: "$status", count: { $sum: 1 } } }],
+              // Horários populares
+              popularSlots: [
+                {
+                  $group: {
+                    _id: { $substr: ["$time", 0, 2] },
+                    count: { $sum: 1 },
                   },
-                  { $sort: { _id: 1 } },
-                ],
-                dailyTrend: [
-                  {
-                    $group: {
-                      _id: {
-                        $dateToString: {
-                          format:
-                            timeRange === "semestre" || timeRange === "ano"
-                              ? "%Y-%m"
-                              : "%Y-%m-%d",
-                          date: "$date",
-                          timezone: "America/Sao_Paulo"
-                        },
-                      },
-                      bookings: { $sum: 1 },
-                      revenue: {
-                        $sum: {
-                          $cond: [
-                            { $eq: ["$status", "completed"] },
-                            "$totalPrice",
-                            0,
-                          ],
-                        },
+                },
+                { $sort: { _id: 1 } },
+              ],
+              // Tendência diária
+              dailyTrend: [
+                {
+                  $group: {
+                    _id: {
+                      $dateToString: {
+                        format:
+                          timeRange === "semestre" || timeRange === "ano"
+                            ? "%Y-%m"
+                            : "%Y-%m-%d",
+                        date: "$date",
+                        timezone: "America/Sao_Paulo",
                       },
                     },
+                    bookings: { $sum: 1 },
+                    revenue: {
+                      $sum: {
+                        $cond: [
+                          { $eq: ["$status", "completed"] },
+                          "$totalPrice",
+                          0,
+                        ],
+                      },
+                    },
                   },
-                  { $sort: { _id: 1 } },
-                ],
-              },
+                },
+                { $sort: { _id: 1 } },
+              ],
+              // Top barbeiros (apenas se não houver filtro de barbeiro)
+              topBarbers: barberFilterValue
+                ? []
+                : [
+                    { $match: { status: "completed" } },
+                    {
+                      $group: {
+                        _id: "$barberId",
+                        bookings: { $sum: 1 },
+                        revenue: { $sum: "$totalPrice" },
+                      },
+                    },
+                    { $sort: { revenue: -1 } },
+                    { $limit: 5 },
+                    {
+                      $lookup: {
+                        from: "barbers",
+                        localField: "_id",
+                        foreignField: "_id",
+                        as: "barber",
+                      },
+                    },
+                    { $unwind: "$barber" },
+                    {
+                      $project: {
+                        name: "$barber.fullName",
+                        bookings: 1,
+                        revenue: 1,
+                      },
+                    },
+                  ],
+              // Últimos agendamentos - OTIMIZADO: apenas IDs e campos necessários
+              recentBookings: [
+                { $sort: { date: -1, time: -1 } },
+                { $limit: 5 },
+                {
+                  $lookup: {
+                    from: "services",
+                    localField: "serviceId",
+                    foreignField: "_id",
+                    as: "service",
+                  },
+                },
+                {
+                  $lookup: {
+                    from: "barbers",
+                    localField: "barberId",
+                    foreignField: "_id",
+                    as: "barber",
+                  },
+                },
+                {
+                  $project: {
+                    _id: 1,
+                    customerName: 1,
+                    date: 1,
+                    time: 1,
+                    status: 1,
+                    totalPrice: 1,
+                    serviceName: { $arrayElemAt: ["$service.name", 0] },
+                    barberName: { $arrayElemAt: ["$barber.fullName", 0] },
+                  },
+                },
+              ],
             },
-          ]),
-          bookingRepository.findAll(dateFilter, { limit: 5 }),
-        ]);
+          },
+        ]),
+      ]);
 
       const [totalBarbers, activeBarbers, maxBarbers] = systemStats;
-      const agg = bookingAggregations[0];
+      const agg = mainAggregation[0];
       const metrics = agg.metrics[0] || {
         total: 0,
         pendingConfirmed: 0,
@@ -237,36 +332,15 @@ export class DashboardService {
         today: 0,
       };
 
-      const topBarbers = await bookingRepository.aggregate([
-        { $match: { ...dateFilter, status: "completed" } },
-        {
-          $group: {
-            _id: "$barberId",
-            bookings: { $sum: 1 },
-            revenue: { $sum: "$totalPrice" },
-          },
-        },
-        { $sort: { revenue: -1 } },
-        { $limit: 5 },
-        {
-          $lookup: {
-            from: "barbers",
-            localField: "_id",
-            foreignField: "_id",
-            as: "barber",
-          },
-        },
-        { $unwind: "$barber" },
-        { $project: { name: "$barber.fullName", bookings: 1, revenue: 1 } },
-      ]);
-
-      return {
-        barbers: {
-          total: totalBarbers,
-          active: activeBarbers,
-          inactive: totalBarbers - activeBarbers,
-          maxAllowed: Number(maxBarbers),
-        },
+      const result = {
+        barbers: barberId
+          ? null // Não retornar stats de barbeiros se houver filtro
+          : {
+              total: totalBarbers,
+              active: activeBarbers,
+              inactive: totalBarbers - activeBarbers,
+              maxAllowed: Number(maxBarbers),
+            },
         bookings: {
           total: metrics.total,
           active: metrics.pendingConfirmed,
@@ -277,17 +351,18 @@ export class DashboardService {
           conversionRate:
             metrics.total > 0
               ? Number(
-                (
-                  (metrics.completed /
-                    (metrics.total - metrics.cancelled - metrics.noShow)) *
-                  100
-                ).toFixed(1),
-              )
+                  (
+                    (metrics.completed /
+                      (metrics.total - metrics.cancelled - metrics.noShow)) *
+                    100
+                  ).toFixed(1),
+                )
               : 0,
         },
         revenue: {
           total: metrics.revenue,
-          average: metrics.total > 0 ? metrics.revenue / metrics.total : 0,
+          average:
+            metrics.completed > 0 ? metrics.revenue / metrics.completed : 0,
         },
         charts: {
           dailyTrend: agg.dailyTrend.map((d: any) => ({
@@ -299,23 +374,28 @@ export class DashboardService {
             status: s._id,
             count: s.count,
           })),
-          topBarbers,
+          topBarbers: agg.topBarbers || [],
           popularTimeSlots: agg.popularSlots.map((t: any) => ({
             hour: `${t._id}:00`,
             count: t.count,
           })),
         },
-        recentBookings: recentBookingsData.data.map((b: any) => ({
+        recentBookings: agg.recentBookings.map((b: any) => ({
           _id: b._id,
           clientName: b.customerName,
-          serviceName: b.serviceId?.name,
-          barberName: b.barberId?.fullName,
+          serviceName: b.serviceName,
+          barberName: b.barberName,
           date: b.date,
           time: b.time,
           status: b.status,
           price: b.totalPrice,
         })),
       };
+
+      // Cachear resultado
+      setCache(cacheKey, result);
+
+      return result;
     } catch (error) {
       console.error("[Dashboard] Error:", error);
       throw error;
@@ -323,35 +403,65 @@ export class DashboardService {
   }
 
   async getBarberStats(queryParams: any) {
-    const { page, limit, search, status, timeRange } = queryParams;
-    const { startDate } = this.getDateRange(timeRange || "ano");
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      status,
+      timeRange = "ano",
+    } = queryParams;
+
+    // Cache key
+    const cacheKey = `barberStats:${page}:${limit}:${search || ""}:${status || "all"}:${timeRange}`;
+    const cached = getCached(cacheKey);
+    if (cached) return cached;
+
+    const { startDate } = this.getDateRange(timeRange);
 
     const filters: any = {};
     if (search) filters.search = search;
     if (status && status !== "all") filters.isActive = status === "active";
 
-    const { data: barbers, total } = await barberRepository.findAll(filters, {
-      skip: (page - 1) * limit,
-      limit,
-    });
+    // OTIMIZAÇÃO: Buscar barbeiros e stats em paralelo
+    const [{ data: barbers, total }, statsInBatch] = await Promise.all([
+      barberRepository.findAll(filters, {
+        skip: (page - 1) * limit,
+        limit,
+      }),
+      // Stats para TODOS os barbeiros da página de uma vez
+      (async () => {
+        const barberIds = await barberRepository
+          .findAll(filters, {
+            skip: (page - 1) * limit,
+            limit,
+          })
+          .then((res) => res.data.map((b) => b._id));
 
-    const barberIds = barbers.map((b) => b._id);
-    const statsInBatch = await bookingRepository.aggregate([
-      { $match: { barberId: { $in: barberIds }, date: { $gte: startDate } } },
-      {
-        $group: {
-          _id: "$barberId",
-          totalBookings: { $sum: 1 },
-          completedBookings: {
-            $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] },
-          },
-          totalRevenue: {
-            $sum: {
-              $cond: [{ $eq: ["$status", "completed"] }, "$totalPrice", 0],
+        if (barberIds.length === 0) return [];
+
+        return bookingRepository.aggregate([
+          {
+            $match: {
+              barberId: { $in: barberIds },
+              date: { $gte: startDate },
             },
           },
-        },
-      },
+          {
+            $group: {
+              _id: "$barberId",
+              totalBookings: { $sum: 1 },
+              completedBookings: {
+                $sum: { $cond: [{ $eq: ["$status", "completed"] }, 1, 0] },
+              },
+              totalRevenue: {
+                $sum: {
+                  $cond: [{ $eq: ["$status", "completed"] }, "$totalPrice", 0],
+                },
+              },
+            },
+          },
+        ]);
+      })(),
     ]);
 
     const statsMap = new Map(statsInBatch.map((s) => [s._id.toString(), s]));
@@ -368,7 +478,7 @@ export class DashboardService {
       return { ...safeBarber, stats: bStats };
     });
 
-    return {
+    const result = {
       barbers: barbersWithStats,
       pagination: {
         current: page,
@@ -377,6 +487,11 @@ export class DashboardService {
         limit,
       },
     };
+
+    // Cachear resultado
+    setCache(cacheKey, result);
+
+    return result;
   }
 }
 

@@ -15,25 +15,26 @@ export class BookingService {
     const { barberId, serviceId, date, time } = data;
     const bookingDate = parseBrazilianDate(date.toString());
 
-    const barber = await barberRepository.findById(barberId);
+    // OTIMIZAÇÃO: Buscar barber e service em paralelo
+    const [barber, service] = await Promise.all([
+      barberRepository.findById(barberId),
+      serviceRepository.findById(serviceId),
+    ]);
+
     if (!barber || !barber.isActive)
       throw new AppError("Barber not found or inactive", 404);
 
-    const service = await serviceRepository.findById(serviceId);
     if (!service || !service.isActive)
       throw new AppError("Service not found or inactive", 404);
 
-    const overlapping = await bookingRepository.findOverlapping(
-      barberId,
-      bookingDate,
-      time,
-    );
+    // OTIMIZAÇÃO: Verificar overlapping e blocked slots em paralelo
+    const [overlapping, blockedSlots] = await Promise.all([
+      bookingRepository.findOverlapping(barberId, bookingDate, time),
+      blockedSlotRepository.findByBarberAndDate(barberId, bookingDate),
+    ]);
+
     if (overlapping) throw new AppError("Time slot already occupied", 409);
 
-    const blockedSlots = await blockedSlotRepository.findByBarberAndDate(
-      barberId,
-      bookingDate,
-    );
     const isBlocked = this._isTimeBlocked(time, blockedSlots);
     if (isBlocked) throw new AppError("Time slot is blocked", 409);
 
@@ -76,7 +77,7 @@ export class BookingService {
   }
 
   async updateStatus(id: string, status: string, reason?: string) {
-    const booking = await Booking.findById(id); // Uso direto do model para evitar populates
+    const booking = await Booking.findById(id).select("_id");
     if (!booking) throw new AppError("Booking not found", 404);
 
     const updateData: any = { status };
@@ -119,14 +120,14 @@ export class BookingService {
     const [service, blockedSlots, bookings] = await Promise.all([
       serviceId ? serviceRepository.findById(serviceId) : Promise.resolve(null),
       blockedSlotRepository.findByBarberAndDate(barberId, date),
-      // PERFORMANCE: Busca otimizada apenas com os campos necessários para o cálculo
+      // PERFORMANCE: Busca otimizada apenas com os campos necessários
       Booking.find({
         barberId,
         date: {
           $gte: date,
           $lte: new Date(new Date(date).setHours(23, 59, 59, 999)),
         },
-        status: { $ne: "cancelled" },
+        status: { $nin: ["cancelled", "no-show"] },
       })
         .select("time serviceId")
         .populate("serviceId", "duration")
@@ -206,17 +207,26 @@ export class BookingService {
     params: { page: number; limit: number; search?: string; barberId?: string },
     user?: any,
   ) {
+    console.log(params)
     const { page, limit, search, barberId } = params;
     const skip = (page - 1) * limit;
     const matchStage: any = {};
 
+    // 🔧 CORREÇÃO: Validar e converter barberId ANTES de usar
+    let barberObjectId: mongoose.Types.ObjectId | null = null;
+
     // Se não for admin, força filtrar pelo próprio ID
     if (user && user.role !== "admin") {
-      matchStage.barberId = new mongoose.Types.ObjectId(user.id);
+      barberObjectId = new mongoose.Types.ObjectId(user.id);
     }
     // Se for admin e tiver passado um barberId, filtra por ele
-    else if (barberId) {
-      matchStage.barberId = new mongoose.Types.ObjectId(barberId);
+    else if (barberId && mongoose.isValidObjectId(barberId)) {
+      barberObjectId = new mongoose.Types.ObjectId(barberId);
+    }
+
+    // Se tiver barberObjectId válido, adiciona ao match
+    if (barberObjectId) {
+      matchStage.barberId = barberObjectId;
     }
 
     if (search) {

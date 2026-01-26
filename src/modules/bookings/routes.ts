@@ -51,7 +51,8 @@ export async function bookingRoutes(app: FastifyInstance) {
       querystring: z.object({
         page: z.coerce.number().optional().default(1),
         limit: z.coerce.number().optional().default(20),
-        search: z.string().optional()
+        search: z.string().optional(),
+        barberId: z.string().optional()
       }),
       security: [{ bearerAuth: [] }]
     }
