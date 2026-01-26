@@ -25,17 +25,23 @@ export class GoogleCalendarService {
   /**
    * Gera URL de autorização OAuth para o barbeiro conectar sua conta Google
    */
-  getAuthUrl(): string {
+  getAuthUrl(state?: string): string {
     const scopes = [
       'https://www.googleapis.com/auth/calendar',
       'https://www.googleapis.com/auth/calendar.events'
     ];
 
-    return this.oauth2Client.generateAuthUrl({
+    const options: any = {
       access_type: 'offline',
       scope: scopes,
       prompt: 'consent' // Força refresh token
-    });
+    };
+
+    if (state) {
+      options.state = state;
+    }
+
+    return this.oauth2Client.generateAuthUrl(options);
   }
 
   /**
@@ -107,7 +113,7 @@ export class GoogleCalendarService {
       // Configura as credenciais
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client });
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client as any });
 
       const event = {
         summary: eventData.summary,
@@ -171,7 +177,7 @@ export class GoogleCalendarService {
     try {
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client });
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client as any });
 
       const event: any = {};
 
@@ -225,7 +231,7 @@ export class GoogleCalendarService {
     try {
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client });
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client as any });
 
       await calendar.events.delete({
         calendarId: calendarId || 'primary',

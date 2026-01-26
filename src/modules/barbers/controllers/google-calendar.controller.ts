@@ -9,7 +9,12 @@ class GoogleCalendarController {
    */
   async getAuthUrl(request: FastifyRequest, reply: FastifyReply) {
     try {
-      const authUrl = googleCalendarService.getAuthUrl();
+      const user = request.user as any;
+
+      // Criar token de estado seguro com o ID do usuário
+      const state = request.server.jwt.sign({ id: user.id, type: 'access' }, { expiresIn: '10m' });
+
+      const authUrl = googleCalendarService.getAuthUrl(state);
       return reply.status(200).send({ authUrl });
     } catch (error: any) {
       throw new AppError(error.message || 'Failed to generate auth URL', 500);
@@ -26,18 +31,30 @@ class GoogleCalendarController {
     reply: FastifyReply
   ) {
     try {
-      const { code } = request.query;
-      const user = request.user as any;
+      const { code, state } = request.query;
 
       if (!code) {
         throw new AppError('Authorization code is required', 400);
+      }
+
+      if (!state) {
+        throw new AppError('State parameter is missing', 400);
+      }
+
+      let userId: string;
+
+      try {
+        const decoded = request.server.jwt.verify(state) as { id: string };
+        userId = decoded.id;
+      } catch (err) {
+        throw new AppError('Invalid or expired state parameter', 400);
       }
 
       // Trocar código por tokens
       const { accessToken, refreshToken } = await googleCalendarService.getTokensFromCode(code);
 
       // Salvar tokens no barbeiro
-      await Barber.findByIdAndUpdate(user.id, {
+      await Barber.findByIdAndUpdate(userId, {
         googleAccessToken: accessToken,
         googleRefreshToken: refreshToken,
         googleCalendarId: 'primary' // Pode ser customizado depois

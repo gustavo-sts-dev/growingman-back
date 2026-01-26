@@ -130,7 +130,7 @@ export class DashboardService {
 
       const barberFilterValue =
         barberId && mongoose.isValidObjectId(barberId)
-          ? new mongoose.Types.ObjectId(barberId)
+          ? mongoose.Types.ObjectId.createFromHexString(barberId)
           : null;
 
       const dateFilter: any = { date: { $gte: startDate, $lte: endDate } };

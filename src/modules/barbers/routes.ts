@@ -30,6 +30,14 @@ export async function barberRoutes(app: FastifyInstance) {
     },
   }, barberController.getStats);
 
+  // Rota pública para callback do Google (autenticação via state param)
+  app.get('/google-calendar/callback', {
+    schema: {
+      tags: ['Google Calendar'],
+      summary: 'Google Calendar OAuth callback',
+    },
+  }, googleCalendarController.handleCallback);
+
 
   app.register(async (protectedRoutes) => {
     protectedRoutes.addHook('onRequest', app.authenticate);
@@ -70,14 +78,6 @@ export async function barberRoutes(app: FastifyInstance) {
         security: [{ bearerAuth: [] }]
       },
     }, googleCalendarController.getAuthUrl);
-
-    protectedRoutes.get('/google-calendar/callback', {
-      schema: {
-        tags: ['Google Calendar'],
-        summary: 'Google Calendar OAuth callback',
-        security: [{ bearerAuth: [] }]
-      },
-    }, googleCalendarController.handleCallback);
 
     protectedRoutes.get('/google-calendar/status', {
       schema: {
