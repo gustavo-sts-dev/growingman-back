@@ -372,11 +372,11 @@ export class BookingService {
 
     // Se não for admin, força filtrar pelo próprio ID
     if (user && user.role !== "admin") {
-      barberObjectId = new mongoose.Types.ObjectId(user.id);
+      barberObjectId = new (mongoose.Types.ObjectId as any)(user.id);
     }
     // Se for admin e tiver passado um barberId, filtra por ele
     else if (barberId && mongoose.isValidObjectId(barberId)) {
-      barberObjectId = new mongoose.Types.ObjectId(barberId);
+      barberObjectId = new (mongoose.Types.ObjectId as any)(barberId);
     }
 
     // Se tiver barberObjectId válido, adiciona ao match

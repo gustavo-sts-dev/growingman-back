@@ -130,7 +130,7 @@ export class DashboardService {
 
       const barberFilterValue =
         barberId && mongoose.isValidObjectId(barberId)
-          ? mongoose.Types.ObjectId.createFromHexString(barberId)
+          ? new (mongoose.Types.ObjectId as any)(barberId)
           : null;
 
       const dateFilter: any = { date: { $gte: startDate, $lte: endDate } };
@@ -140,10 +140,10 @@ export class DashboardService {
       const systemStatsPromise = barberId
         ? Promise.resolve([0, 0, 10]) // Se filtrar por barbeiro, não precisa contar todos
         : Promise.all([
-            barberRepository.count(),
-            barberRepository.count({ isActive: true }),
-            settingRepository.getValue("maxBarbers", 10),
-          ]);
+          barberRepository.count(),
+          barberRepository.count({ isActive: true }),
+          settingRepository.getValue("maxBarbers", 10),
+        ]);
 
       // OTIMIZAÇÃO 2: Agregação única mais eficiente
       const [systemStats, mainAggregation] = await Promise.all([
@@ -255,33 +255,33 @@ export class DashboardService {
               topBarbers: barberFilterValue
                 ? []
                 : [
-                    { $match: { status: "completed" } },
-                    {
-                      $group: {
-                        _id: "$barberId",
-                        bookings: { $sum: 1 },
-                        revenue: { $sum: "$totalPrice" },
-                      },
+                  { $match: { status: "completed" } },
+                  {
+                    $group: {
+                      _id: "$barberId",
+                      bookings: { $sum: 1 },
+                      revenue: { $sum: "$totalPrice" },
                     },
-                    { $sort: { revenue: -1 } },
-                    { $limit: 5 },
-                    {
-                      $lookup: {
-                        from: "barbers",
-                        localField: "_id",
-                        foreignField: "_id",
-                        as: "barber",
-                      },
+                  },
+                  { $sort: { revenue: -1 } },
+                  { $limit: 5 },
+                  {
+                    $lookup: {
+                      from: "barbers",
+                      localField: "_id",
+                      foreignField: "_id",
+                      as: "barber",
                     },
-                    { $unwind: "$barber" },
-                    {
-                      $project: {
-                        name: "$barber.fullName",
-                        bookings: 1,
-                        revenue: 1,
-                      },
+                  },
+                  { $unwind: "$barber" },
+                  {
+                    $project: {
+                      name: "$barber.fullName",
+                      bookings: 1,
+                      revenue: 1,
                     },
-                  ],
+                  },
+                ],
               // Últimos agendamentos - OTIMIZADO: apenas IDs e campos necessários
               recentBookings: [
                 { $sort: { date: -1, time: -1 } },
@@ -336,11 +336,11 @@ export class DashboardService {
         barbers: barberId
           ? null // Não retornar stats de barbeiros se houver filtro
           : {
-              total: totalBarbers,
-              active: activeBarbers,
-              inactive: totalBarbers - activeBarbers,
-              maxAllowed: Number(maxBarbers),
-            },
+            total: totalBarbers,
+            active: activeBarbers,
+            inactive: totalBarbers - activeBarbers,
+            maxAllowed: Number(maxBarbers),
+          },
         bookings: {
           total: metrics.total,
           active: metrics.pendingConfirmed,
@@ -351,12 +351,12 @@ export class DashboardService {
           conversionRate:
             metrics.total > 0
               ? Number(
-                  (
-                    (metrics.completed /
-                      (metrics.total - metrics.cancelled - metrics.noShow)) *
-                    100
-                  ).toFixed(1),
-                )
+                (
+                  (metrics.completed /
+                    (metrics.total - metrics.cancelled - metrics.noShow)) *
+                  100
+                ).toFixed(1),
+              )
               : 0,
         },
         revenue: {

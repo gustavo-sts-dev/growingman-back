@@ -113,7 +113,7 @@ export class GoogleCalendarService {
       // Configura as credenciais
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client as any });
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client } as any);
 
       const event = {
         summary: eventData.summary,
@@ -142,7 +142,7 @@ export class GoogleCalendarService {
         sendUpdates: 'all' // Envia notificações para participantes
       });
 
-      return response.data.id || null;
+      return (response.data as any).id || null;
     } catch (error: any) {
       // Se o erro for de autenticação, tenta renovar o token
       if (error.code === 401 || error.message?.includes('invalid_grant')) {
@@ -177,7 +177,7 @@ export class GoogleCalendarService {
     try {
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client as any });
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client } as any);
 
       const event: any = {};
 
@@ -231,7 +231,7 @@ export class GoogleCalendarService {
     try {
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client as any });
+      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client } as any);
 
       await calendar.events.delete({
         calendarId: calendarId || 'primary',

@@ -26,7 +26,7 @@ export class BarberService {
   }
 
   async getById(barberId: string) {
-    const barber = await barberRepository.findById(barberId);
+    const barber = await barberRepository.findByIdWithStats(barberId);
 
     if (!barber) throw new AppError('Barber not found', 404);
     return barber;
@@ -53,8 +53,8 @@ export class BarberService {
       }
     } else {
       const now = new Date();
-      start = new Date(now.getFullYear(), now.getMonth(), 1); 
-      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999); 
+      start = new Date(now.getFullYear(), now.getMonth(), 1);
+      end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
     }
 
     const dateFilter = { $gte: start, $lte: end };

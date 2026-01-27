@@ -10,6 +10,10 @@ import { settingRepository } from "@/modules/settings/repositories/setting.repos
 
 export class BarberRepository {
   async findById(id: string) {
+    return await Barber.findById(id).select("-password").lean();
+  }
+
+  async findByIdWithStats(id: string) {
     const barberRaw = await Barber.findById(id).select("-password");
     if (!barberRaw) return null;
 

@@ -45,7 +45,7 @@ export class BookingRepository {
 
     if (filters.barberId) {
       try {
-        query.barberId = new mongoose.Types.ObjectId(filters.barberId);
+        query.barberId = new (mongoose.Types.ObjectId as any)(filters.barberId);
       } catch (e) {
         query.barberId = filters.barberId;
       }
