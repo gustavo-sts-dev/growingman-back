@@ -1,16 +1,50 @@
 import { settingRepository } from '../repositories/setting.repository';
 import { AppError } from '../../../shared/errors/AppError';
 
+const DEFAULT_SETTINGS: Record<string, { value: any; description: string }> = {
+  siteName: {
+    value: "Icon Barber Shop",
+    description: "Nome do estabelecimento exibido no sistema"
+  },
+  notificationSound: {
+    value: "https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3",
+    description: "Som de notificação padrão para novos agendamentos"
+  },
+  enableNotifications: {
+    value: true,
+    description: "Habilitar notificações sonoras no sistema"
+  },
+  maintenanceMode: {
+    value: false,
+    description: "Ativar modo de manutenção (apenas admins podem acessar)"
+  },
+  maxBookingsPerUser: {
+    value: 3,
+    description: "Número máximo de agendamentos ativos por cliente"
+  }
+};
+
 export class SettingService {
   async getAllSettings() {
     const settings = await settingRepository.getAll();
     const result: Record<string, any> = {};
 
+    // First populate with defaults
+    Object.entries(DEFAULT_SETTINGS).forEach(([key, defaultData]) => {
+      result[key] = {
+        value: defaultData.value,
+        description: defaultData.description,
+        updatedBy: 'Sistema',
+        updatedAt: new Date().toISOString()
+      };
+    });
+
+    // Override with actual DB values
     settings.forEach(s => {
       result[s.key] = {
         value: s.value,
-        description: s.description,
-        updatedBy: (s.updatedBy as any)?.fullName || 'System',
+        description: s.description || result[s.key]?.description,
+        updatedBy: (s.updatedBy as any)?.fullName || 'Sistema',
         updatedAt: s.updatedAt
       };
     });
@@ -20,7 +54,21 @@ export class SettingService {
 
   async getSetting(key: string) {
     const setting = await settingRepository.get(key);
-    if (!setting) throw new AppError('Setting not found', 404);
+
+    if (!setting) {
+      if (key in DEFAULT_SETTINGS) {
+        // Return default structure if not in DB but is a known setting
+        return {
+          key,
+          ...DEFAULT_SETTINGS[key],
+          updatedBy: null,
+          updatedAt: new Date(),
+          createdAt: new Date()
+        };
+      }
+      throw new AppError('Setting not found', 404);
+    }
+
     return setting;
   }
 
