@@ -99,6 +99,22 @@ export class GoogleCalendarService {
   }
 
   /**
+   * Formata data para string ISO local (YYYY-MM-DDTHH:mm:ss)
+   * Isso garante que o Google Calendar interprete a hora "visual" dentro do timezone especificado
+   */
+  private _formatDateToGoogle(date: Date): string {
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    const YYYY = date.getFullYear();
+    const MM = pad(date.getMonth() + 1);
+    const DD = pad(date.getDate());
+    const HH = pad(date.getHours());
+    const mm = pad(date.getMinutes());
+    const ss = pad(date.getSeconds());
+
+    return `${YYYY}-${MM}-${DD}T${HH}:${mm}:${ss}`;
+  }
+
+  /**
    * Cria um evento no Google Calendar do barbeiro
    */
   async createEvent(
@@ -117,11 +133,11 @@ export class GoogleCalendarService {
         summary: eventData.summary,
         description: eventData.description,
         start: {
-          dateTime: eventData.startDateTime.toISOString(),
+          dateTime: this._formatDateToGoogle(eventData.startDateTime),
           timeZone: 'America/Sao_Paulo'
         },
         end: {
-          dateTime: eventData.endDateTime.toISOString(),
+          dateTime: this._formatDateToGoogle(eventData.endDateTime),
           timeZone: 'America/Sao_Paulo'
         },
         attendees: eventData.attendees?.map(email => ({ email })),
@@ -151,7 +167,7 @@ export class GoogleCalendarService {
           // Tenta criar o evento novamente com o novo token
           return await this.createEvent(newAccessToken, refreshToken, calendarId, eventData);
         } catch (refreshError) {
-          throw new AppError('Google Calendar authentication expired. Please reconnect.', 401);
+          console.log('Google Calendar authentication expired. Please reconnect.', 401);
         }
       }
 
@@ -181,13 +197,13 @@ export class GoogleCalendarService {
       if (eventData.description) event.description = eventData.description;
       if (eventData.startDateTime) {
         event.start = {
-          dateTime: eventData.startDateTime.toISOString(),
+          dateTime: this._formatDateToGoogle(eventData.startDateTime),
           timeZone: 'America/Sao_Paulo'
         };
       }
       if (eventData.endDateTime) {
         event.end = {
-          dateTime: eventData.endDateTime.toISOString(),
+          dateTime: this._formatDateToGoogle(eventData.endDateTime),
           timeZone: 'America/Sao_Paulo'
         };
       }
