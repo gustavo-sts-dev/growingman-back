@@ -8,7 +8,7 @@ import { loginSchema } from "../schemas/auth.schema";
 import crypto from "crypto";
 
 export class AuthService {
-  constructor(private app: FastifyInstance) {}
+  constructor(private app: FastifyInstance) { }
 
   async login(
     credentials: z.infer<typeof loginSchema>,
@@ -82,9 +82,9 @@ export class AuthService {
       token,
       reason: "logout",
       expiresAt: new Date(decoded.exp * 1000),
-    }).catch((err) => console.error("Erro ao invalidar token:", err));
+    }).catch(() => { });
 
-    RefreshToken.deleteOne({ token }).catch(() => {});
+    RefreshToken.deleteOne({ token }).catch(() => { });
   }
 
   async checkAdminExists() {
@@ -176,17 +176,6 @@ export class AuthService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7);
 
-    const sessions = await RefreshToken.find({ barberId }).sort({
-      createdAt: 1,
-    });
-
-    if (sessions.length >= 5) {
-      const toDelete = sessions.slice(0, sessions.length - 5 + 1);
-      await RefreshToken.deleteMany({
-        _id: { $in: toDelete.map((s) => s._id) },
-      });
-    }
-
     await RefreshToken.create({
       barberId,
       token,
@@ -194,5 +183,16 @@ export class AuthService {
       ipAddress,
       userAgent,
     });
+
+    RefreshToken.find({ barberId })
+      .sort({ createdAt: -1 })
+      .skip(5)
+      .then((oldSessions) => {
+        if (oldSessions.length > 0) {
+          const ids = oldSessions.map((s) => s._id);
+          return RefreshToken.deleteMany({ _id: { $in: ids } });
+        }
+      })
+      .catch(() => { });
   }
 }

@@ -2,25 +2,9 @@ import { settingRepository } from '../repositories/setting.repository';
 import { AppError } from '../../../shared/errors/AppError';
 
 const DEFAULT_SETTINGS: Record<string, { value: any; description: string }> = {
-  siteName: {
-    value: "Icon Barber Shop",
-    description: "Nome do estabelecimento exibido no sistema"
-  },
   notificationSound: {
     value: "https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3",
     description: "Som de notificação padrão para novos agendamentos"
-  },
-  enableNotifications: {
-    value: true,
-    description: "Habilitar notificações sonoras no sistema"
-  },
-  maintenanceMode: {
-    value: false,
-    description: "Ativar modo de manutenção (apenas admins podem acessar)"
-  },
-  maxBookingsPerUser: {
-    value: 3,
-    description: "Número máximo de agendamentos ativos por cliente"
   }
 };
 
@@ -73,10 +57,7 @@ export class SettingService {
   }
 
   async updateSetting(key: string, value: any, currentUserId: string, description?: string) {
-    // Logic for specific keys validation could go here
-    if (key === 'maxBarbers' && (typeof value !== 'number' || value < 1)) {
-      throw new AppError('Invalid value for maxBarbers', 400);
-    }
+
 
     return await settingRepository.set(key, value, currentUserId, description);
   }

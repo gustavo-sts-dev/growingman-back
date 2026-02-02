@@ -16,7 +16,7 @@ export class AuditLogService {
     try {
       await auditLogRepository.create(data as any);
     } catch (error) {
-      console.error('Failed to write audit log:', error);
+      // Falha silenciosa para não quebrar fluxo principal
     }
   }
 

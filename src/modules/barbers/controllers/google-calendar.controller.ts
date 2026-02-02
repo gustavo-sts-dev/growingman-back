@@ -50,10 +50,8 @@ class GoogleCalendarController {
         throw new AppError('Invalid or expired state parameter', 400);
       }
 
-      // Trocar código por tokens
       const { accessToken, refreshToken } = await googleCalendarService.getTokensFromCode(code);
 
-      // Salvar tokens no barbeiro
       await Barber.findByIdAndUpdate(userId, {
         googleAccessToken: accessToken,
         googleRefreshToken: refreshToken,
@@ -65,7 +63,6 @@ class GoogleCalendarController {
         message: 'Google Calendar connected successfully'
       });
     } catch (error: any) {
-      console.error('Error in Google Calendar callback:', error);
       throw new AppError(error.message || 'Failed to connect Google Calendar', 500);
     }
   }

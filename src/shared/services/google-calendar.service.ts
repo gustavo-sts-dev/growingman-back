@@ -63,7 +63,6 @@ export class GoogleCalendarService {
         refreshToken: tokens.refresh_token
       };
     } catch (error) {
-      console.error('Error getting tokens from code:', error);
       throw new AppError('Failed to authenticate with Google', 500);
     }
   }
@@ -85,7 +84,6 @@ export class GoogleCalendarService {
 
       return credentials.access_token;
     } catch (error) {
-      console.error('Error refreshing access token:', error);
       throw new AppError('Failed to refresh Google Calendar access', 500);
     }
   }
@@ -153,12 +151,10 @@ export class GoogleCalendarService {
           // Tenta criar o evento novamente com o novo token
           return await this.createEvent(newAccessToken, refreshToken, calendarId, eventData);
         } catch (refreshError) {
-          console.error('Error refreshing token and creating event:', refreshError);
           throw new AppError('Google Calendar authentication expired. Please reconnect.', 401);
         }
       }
 
-      console.error('Error creating Google Calendar event:', error);
       // Não lança erro para não quebrar o fluxo de agendamento
       return null;
     }
@@ -209,12 +205,10 @@ export class GoogleCalendarService {
           const newAccessToken = await this._refreshAccessToken(refreshToken);
           return await this.updateEvent(newAccessToken, refreshToken, calendarId, eventId, eventData);
         } catch (refreshError) {
-          console.error('Error refreshing token and updating event:', refreshError);
           return false;
         }
       }
 
-      console.error('Error updating Google Calendar event:', error);
       return false;
     }
   }
@@ -246,12 +240,10 @@ export class GoogleCalendarService {
           const newAccessToken = await this._refreshAccessToken(refreshToken);
           return await this.deleteEvent(newAccessToken, refreshToken, calendarId, eventId);
         } catch (refreshError) {
-          console.error('Error refreshing token and deleting event:', refreshError);
           return false;
         }
       }
 
-      console.error('Error deleting Google Calendar event:', error);
       return false;
     }
   }

@@ -119,7 +119,6 @@ export class DashboardService {
     barberId?: string,
   ) {
     try {
-      // Cache key baseado nos parâmetros
       const cacheKey = `overview:${timeRange}:${barberId || "all"}`;
       const cached = getCached(cacheKey);
       if (cached) return cached;
@@ -392,12 +391,10 @@ export class DashboardService {
         })),
       };
 
-      // Cachear resultado
       setCache(cacheKey, result);
 
       return result;
     } catch (error) {
-      console.error("[Dashboard] Error:", error);
       throw error;
     }
   }
@@ -411,7 +408,6 @@ export class DashboardService {
       timeRange = "ano",
     } = queryParams;
 
-    // Cache key
     const cacheKey = `barberStats:${page}:${limit}:${search || ""}:${status || "all"}:${timeRange}`;
     const cached = getCached(cacheKey);
     if (cached) return cached;
@@ -488,7 +484,6 @@ export class DashboardService {
       },
     };
 
-    // Cachear resultado
     setCache(cacheKey, result);
 
     return result;

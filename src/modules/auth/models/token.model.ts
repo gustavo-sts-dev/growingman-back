@@ -64,7 +64,6 @@ const blacklistedTokenSchema = new Schema<IBlacklistedToken>({
 refreshTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 refreshTokenSchema.index({ barberId: 1 });
 
-blacklistedTokenSchema.index({ token: 1 });
 blacklistedTokenSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 export const RefreshToken = mongoose.model<IRefreshToken>('RefreshToken', refreshTokenSchema);

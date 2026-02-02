@@ -7,6 +7,7 @@ import { AppError } from "../../../shared/errors/AppError";
 import {
   getBrazilianNow,
   parseBrazilianDate,
+  getBrazilianYMD,
 } from "../../../shared/utils/timezone";
 import { Booking } from "../models/booking.model";
 import { googleCalendarService } from "../../../shared/services/google-calendar.service";
@@ -64,9 +65,7 @@ export class BookingService {
 
     const booking = await bookingRepository.create(bookingData);
 
-    this._createGoogleCalendarEvent(booking, barber, service).catch(error => {
-      console.error('Failed to create Google Calendar event:', error);
-    });
+    this._createGoogleCalendarEvent(booking, barber, service).catch(() => { });
 
     return booking;
   }
@@ -81,7 +80,6 @@ export class BookingService {
         .select('+googleAccessToken +googleRefreshToken googleCalendarId');
 
       if (!barberWithTokens?.googleAccessToken || !barberWithTokens?.googleRefreshToken) {
-        console.log(`Barber ${barber.fullName} has not connected Google Calendar`);
         return;
       }
 
@@ -110,10 +108,8 @@ export class BookingService {
       // Salvar ID do evento no booking
       if (eventId) {
         await Booking.findByIdAndUpdate(booking._id, { googleCalendarEventId: eventId });
-        console.log(`Google Calendar event created for booking ${booking._id}`);
       }
     } catch (error) {
-      console.error('Error creating Google Calendar event:', error);
       // Não lança erro para não quebrar o fluxo
     }
   }
@@ -179,9 +175,7 @@ export class BookingService {
 
     // Deletar evento do Google Calendar (assíncrono)
     if (booking.googleCalendarEventId) {
-      this._deleteGoogleCalendarEvent(booking).catch(error => {
-        console.error('Failed to delete Google Calendar event:', error);
-      });
+      this._deleteGoogleCalendarEvent(booking).catch(() => { });
     }
 
     return result;
@@ -206,10 +200,9 @@ export class BookingService {
           barberWithTokens.googleCalendarId || 'primary',
           booking.googleCalendarEventId
         );
-        console.log(`Google Calendar event deleted for booking ${booking._id}`);
       }
     } catch (error) {
-      console.error('Error deleting Google Calendar event:', error);
+      // Silently fail
     }
   }
 
@@ -221,13 +214,7 @@ export class BookingService {
     const date = parseBrazilianDate(dateStr);
     const dayOfWeek = date.getDay();
 
-    console.log('[DEBUG] checkAvailability:', {
-      dateStr,
-      date: date.toISOString(),
-      dayOfWeek,
-      barberId,
-      serviceId
-    });
+
 
     if (dayOfWeek === 0) return { availableSlots: [] };
 
@@ -249,12 +236,7 @@ export class BookingService {
         .lean(),
     ]);
 
-    console.log('[DEBUG] Data loaded:', {
-      serviceDuration: service?.duration,
-      blockedSlotsCount: blockedSlots.length,
-      bookingsCount: bookings.length,
-      bookings: bookings.map((b: any) => ({ time: b.time, duration: b.serviceId?.duration }))
-    });
+
 
     const serviceDuration = service?.duration || 30;
     let startHour = 8;
@@ -279,16 +261,13 @@ export class BookingService {
       }
     }
 
-    console.log('[DEBUG] Potential slots:', potentialSlots.length);
+
 
     const occupiedRanges = bookings.map((b: any) => {
       const start = toMinutes(b.time);
       const duration = b.serviceId?.duration || 30;
       return { start, end: start + duration };
     });
-
-    // REMOVIDO: Horário de almoço fixo que estava bloqueando todos os horários
-    // Se necessário, adicione slots bloqueados específicos usando a funcionalidade de blocked-slots
 
     blockedSlots.forEach((block: any) => {
       occupiedRanges.push({
@@ -297,18 +276,14 @@ export class BookingService {
       });
     });
 
-    console.log('[DEBUG] Occupied ranges:', occupiedRanges);
-
     const now = getBrazilianNow();
-    const isToday = now.toISOString().split("T")[0] === dateStr;
-    const nowMins = now.getHours() * 60 + now.getMinutes();
+    // 🔧 CORREÇÃO: Usar timezone correto para comparar "hoje"
+    const isToday = getBrazilianYMD(now) === dateStr;
 
-    console.log('[DEBUG] Time check:', {
-      now: now.toISOString(),
-      isToday,
-      nowMins,
-      dateStr
-    });
+    // 🔧 CORREÇÃO: Converter para horário de Brasília antes de extrair hora/minuto
+    // Se o servidor estiver em UTC, new Date().getHours() retorna hora UTC (+3h em relação a BRT)
+    const nowBrazil = new Date(now.toLocaleString("en-US", { timeZone: "America/Sao_Paulo" }));
+    const nowMins = nowBrazil.getHours() * 60 + nowBrazil.getMinutes();
 
     const available = potentialSlots.filter((time) => {
       const slotStart = toMinutes(time);
@@ -327,17 +302,10 @@ export class BookingService {
       return !isOccupied;
     });
 
-    console.log('[DEBUG] Available slots:', available.length, available.slice(0, 5));
+
 
     if (available.length === 0) {
-      console.log('[DEBUG] No slots available because:');
-      if (isToday) {
-        console.log(`  - Current time: ${Math.floor(nowMins / 60)}:${(nowMins % 60).toString().padStart(2, '0')} (${nowMins} mins)`);
-        console.log(`  - Slots before current time are filtered out`);
-      }
-      console.log(`  - ${bookings.length} bookings today`);
-      console.log(`  - ${blockedSlots.length} blocked slots`);
-      console.log(`  - Total occupied ranges: ${occupiedRanges.length}`);
+      // No slots available
     }
 
     return { availableSlots: available };
@@ -362,7 +330,7 @@ export class BookingService {
     params: { page: number; limit: number; search?: string; barberId?: string },
     user?: any,
   ) {
-    console.log(params)
+
     const { page, limit, search, barberId } = params;
     const skip = (page - 1) * limit;
     const matchStage: any = {};

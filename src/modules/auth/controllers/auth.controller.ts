@@ -12,19 +12,21 @@ export class AuthController {
     accessToken: string,
     refreshToken: string,
   ) {
+    const isProduction = env.NODE_ENV === "production";
+
     reply.setCookie("accessToken", accessToken, {
       path: env.COOKIE_PATH,
       httpOnly: env.COOKIE_HTTP_ONLY,
-      secure: env.COOKIE_SECURE,
-      sameSite: env.COOKIE_SAME_SITE,
-      maxAge: 15 * 60,
+      secure: isProduction ? true : env.COOKIE_SECURE,
+      sameSite: isProduction ? "lax" : env.COOKIE_SAME_SITE,
+      maxAge: 15 * 60, // 15 minutos
     });
     reply.setCookie("refreshToken", refreshToken, {
       path: env.COOKIE_PATH,
       httpOnly: env.COOKIE_HTTP_ONLY,
-      secure: env.COOKIE_SECURE,
-      sameSite: env.COOKIE_SAME_SITE,
-      maxAge: 7 * 24 * 60 * 60,
+      secure: isProduction ? true : env.COOKIE_SECURE,
+      sameSite: isProduction ? "lax" : env.COOKIE_SAME_SITE,
+      maxAge: 7 * 24 * 60 * 60, // 7 dias
     });
   }
 
@@ -49,7 +51,6 @@ export class AuthController {
         user: result.user,
       });
     } catch (error) {
-      console.error("❌ Login error:", error);
       throw error;
     }
   };
@@ -108,12 +109,14 @@ export class AuthController {
     const token = req.cookies.accessToken;
 
     if (token) {
-      await authService.logout(token).catch(() => {});
+      await authService.logout(token).catch(() => { });
     }
+    const isProduction = env.NODE_ENV === "production";
     const cookieOptions = {
       path: env.COOKIE_PATH,
-      secure: true,
-      sameSite: "none" as const,
+      secure: isProduction ? true : env.COOKIE_SECURE,
+      sameSite: isProduction ? "lax" as const : env.COOKIE_SAME_SITE,
+      httpOnly: env.COOKIE_HTTP_ONLY,
       expires: new Date(0),
     };
     reply.setCookie("accessToken", "", cookieOptions);

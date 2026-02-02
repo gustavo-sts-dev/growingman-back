@@ -31,7 +31,6 @@ app.setSerializerCompiler(serializerCompiler);
 
 
 app.get('/', async () => {
-  console.log('Health check hit!');
   return { status: 'ok', version: 'v3', env: env.NODE_ENV };
 });
 
@@ -47,7 +46,7 @@ app.register(cors, {
     if (allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      console.error(`Blocked CORS Origin: ${origin}`);
+
       callback(new Error(`Not allowed by CORS`), false);
     }
   },

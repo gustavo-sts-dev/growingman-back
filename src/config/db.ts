@@ -12,6 +12,7 @@ export async function connectDB() {
   try {
     const opts = {
       bufferCommands: false,
+      serverSelectionTimeoutMS: 5000
     };
 
     cachedPromise = mongoose.connect(env.MONGODB_URI, opts);
