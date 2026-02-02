@@ -1,0 +1,29 @@
+# Ignora dependências instaladas localmente
+node_modules
+dist
+coverage
+npm-debug.log
+yarn-error.log
+pnpm-debug.log
+.pnpm-store
+
+# Ignora variáveis de ambiente locais e segredos
+.env
+.env.*
+
+# Ignora arquivos de configuração do editor e sistema
+.vscode
+.idea
+.DS_Store
+*.swp
+
+# Ignora logs e artefatos de build
+logs
+*.log
+
+# Ignora documentação e arquivos do git
+.git
+.gitignore
+README.md
+Dockerfile
+.dockerignore
