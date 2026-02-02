@@ -78,7 +78,7 @@ auditLogSchema.index({ severity: 1, createdAt: -1 });
 auditLogSchema.index({ createdAt: -1 });
 
 
-const retentionDays = 90;
+const retentionDays = 30;
 auditLogSchema.index({ createdAt: 1 }, { expireAfterSeconds: retentionDays * 24 * 60 * 60 });
 
 export const AuditLog = mongoose.model<IAuditLog>('AuditLog', auditLogSchema);

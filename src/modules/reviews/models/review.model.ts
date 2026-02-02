@@ -47,4 +47,10 @@ const reviewSchema = new Schema<IReview>({
   timestamps: true
 });
 
+// Índices para listagem na home (Aprovados + Melhores avaliações)
+reviewSchema.index({ approved: 1, rating: -1 });
+// Índice para admin
+reviewSchema.index({ createdAt: -1 });
+
+
 export const Review = mongoose.model<IReview>('Review', reviewSchema);

@@ -34,4 +34,9 @@ const serviceSchema = new Schema<IService>({
   timestamps: true,
 });
 
+// Índices para listagem
+serviceSchema.index({ isActive: 1, category: 1 });
+serviceSchema.index({ name: 'text' });
+
+
 export const Service = mongoose.model<IService>('Service', serviceSchema);

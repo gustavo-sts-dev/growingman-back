@@ -72,26 +72,29 @@ const bookingSchema = new Schema<IBooking>({
 });
 
 // No modelo Booking
-bookingSchema.index({ barberId: 1, date: 1, status: 1 });
-bookingSchema.index({ date: 1, status: 1 });
+// Índices Essenciais
+// 1. Garante unicidade e otimiza busca de agenda do barbeiro (barberId + date)
+bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true });
+
+// 2. Busca de histórico/status por barbeiro (ex: agendamentos pendentes do barbeiro)
 bookingSchema.index({ barberId: 1, status: 1 });
+
+// 3. Relatórios gerais por data (ex: agendamentos do dia por status)
+bookingSchema.index({ date: 1, status: 1 });
+
+// 4. Busca rápida de cliente (login/histórico)
 bookingSchema.index({ customerPhone: 1 });
+
+// 5. Busca textual (Barra de pesquisa)
 bookingSchema.index({ customerName: 'text', customerPhone: 'text' });
 
-bookingSchema.index({ barberId: 1, date: 1, time: 1 }, { unique: true });
-bookingSchema.index({ customerName: 1 });
-bookingSchema.index({ date: 1 });
-bookingSchema.index({ status: 1 });
-bookingSchema.index({ barberId: 1, status: 1, paymentStatus: 1, date: 1 });
-bookingSchema.index({ date: 1, status: 1, barberId: 1, totalPrice: 1, time: 1 });
-bookingSchema.index({ barberId: 1, date: 1, status: 1, totalPrice: 1, time: 1 });
+// 6. TTL para limpeza automática
 bookingSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 bookingSchema.pre('save', async function () {
   if (this.date) {
     const expirationDate = new Date(this.date);
-    expirationDate.setMonth(11);
-    expirationDate.setDate(31);
+    expirationDate.setFullYear(expirationDate.getFullYear() + 2);
     expirationDate.setHours(23, 59, 59, 999);
     this.expiresAt = expirationDate;
   }
