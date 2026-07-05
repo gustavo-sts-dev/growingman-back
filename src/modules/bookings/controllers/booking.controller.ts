@@ -27,7 +27,8 @@ const DEFAULT_AVAILABILITY_SLOTS = [
 export class BookingController {
   create = async (req: FastifyRequest<{ Body: z.infer<typeof createBookingSchema> & { tenantId?: string } }>, reply: FastifyReply) => {
     // Para agendamentos públicos, o tenantId vem no body. Para logado, vem do req.user
-    const tenantId = (req.user as any)?.tenantId || req.body.tenantId;
+    // (undefined em rota pública — daí o optional chaining, não `as any`).
+    const tenantId = req.user?.tenantId || req.body.tenantId;
 
     if (!tenantId) {
       throw new AppError('Tenant ID é obrigatório', 400);
@@ -39,7 +40,7 @@ export class BookingController {
 
   getById = async (req: FastifyRequest<{ Params: { bookingId: string }; Querystring: { tenantId?: string } }>, reply: FastifyReply) => {
     const { bookingId } = req.params;
-    const tenantId = (req.user as any)?.tenantId || req.query.tenantId;
+    const tenantId = req.user?.tenantId || req.query.tenantId;
 
     if (!tenantId) throw new AppError('Tenant ID é obrigatório', 400);
 
@@ -48,14 +49,18 @@ export class BookingController {
   };
 
   list = async (req: FastifyRequest<{ Querystring: z.infer<typeof bookingFilterSchema> & { tenantId?: string } }>, reply: FastifyReply) => {
-    const filters = req.query as any;
-    const tenantId = (req.user as any)?.tenantId || filters.tenantId;
+    const filters = req.query as z.infer<typeof bookingFilterSchema> & {
+      tenantId?: string;
+      barberId?: string;
+    };
+    const tenantId = req.user?.tenantId || filters.tenantId;
 
     if (!tenantId) throw new AppError('Tenant ID é obrigatório', 400);
 
-    // Se quem está logado for um barbeiro, força o filtro para mostrar só os agendamentos dele
-    if ((req.user as any)?.role === 'BARBER') {
-      filters.barberId = (req.user as any).id;
+    // Se quem está logado for um barbeiro, força o filtro para mostrar só os agendamentos dele.
+    // req.user.sub === user.id (ambos assinados como user.id no generateTokenPair).
+    if (req.user?.role === 'BARBER') {
+      filters.barberId = req.user.sub;
     }
 
     const { bookings, pagination } = await bookingService.getAll(tenantId, filters);
@@ -98,7 +103,7 @@ export class BookingController {
 
   getAvailability = async (req: FastifyRequest<{ Querystring: { barberId: string; date: string; serviceId: string } }>, reply: FastifyReply) => {
     const { barberId, date, serviceId } = req.query;
-    const tenantId = (req.user as any)?.tenantId; // rota pública: normalmente undefined.
+    const tenantId = req.user?.tenantId; // rota pública: normalmente undefined.
 
     // LAN-B5: grade fixa de slots (ver DEFAULT_AVAILABILITY_SLOTS no topo do arquivo).
     const allSlots = DEFAULT_AVAILABILITY_SLOTS;
