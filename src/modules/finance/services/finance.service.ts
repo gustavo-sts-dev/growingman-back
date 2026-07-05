@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../../shared/plugins/prisma';
 import { AppError } from '../../../shared/errors/AppError';
+import { getBrazilianDayStart } from '../../../shared/utils/timezone';
 import type { TransactionInput } from '../schemas/finance.schema';
 
 export class FinanceService {
@@ -139,30 +140,37 @@ export class FinanceService {
 
   // === DASHBOARD & DRE ===
   async getDashboardMetrics(tenantId: string) {
-    // Pega todas as transações de HOJE
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    // TZ: início do dia no fuso da barbearia (America/Sao_Paulo), não o midnight
+    // do servidor (UTC no Vercel) — senão transações da noite entram/saem do
+    // "hoje" errado. TODO(fuso-por-tenant) quando o schema suportar.
+    const startOfToday = getBrazilianDayStart(new Date());
 
-    const todayTransactions = await prisma.transaction.findMany({
-      where: {
-        tenant_id: tenantId,
-        created_at: { gte: startOfToday }
-      }
-    });
+    // PERF: soma por tipo agregada NO BANCO (groupBy + _sum) em vez de puxar todas
+    // as transações do dia e filtrar/reduzir 4x em memória. As 3 leituras
+    // (por-tipo do dia, caixa atual, comissões pendentes) são independentes →
+    // Promise.all.
+    const [byType, currentRegister, pendingCommissions] = await Promise.all([
+      prisma.transaction.groupBy({
+        by: ['type'],
+        where: { tenant_id: tenantId, created_at: { gte: startOfToday } },
+        _sum: { amount: true },
+      }),
+      this.getCurrentCashRegister(tenantId),
+      prisma.commissionLedger.aggregate({
+        where: { tenant_id: tenantId, status: 'UNPAID' },
+        _sum: { amount_due: true },
+      }),
+    ]);
 
-    const income = todayTransactions.filter(t => t.type === 'INCOME').reduce((acc, t) => acc + Number(t.amount), 0);
-    const expenses = todayTransactions.filter(t => t.type === 'EXPENSE').reduce((acc, t) => acc + Number(t.amount), 0);
-    const advances = todayTransactions.filter(t => t.type === 'ADVANCE').reduce((acc, t) => acc + Number(t.amount), 0);
-    const commissionsPaid = todayTransactions.filter(t => t.type === 'COMMISSION_PAYMENT').reduce((acc, t) => acc + Number(t.amount), 0);
+    const sumByType = new Map<string, number>();
+    for (const row of byType) sumByType.set(row.type, Number(row._sum.amount ?? 0));
+
+    const income = sumByType.get('INCOME') ?? 0;
+    const expenses = sumByType.get('EXPENSE') ?? 0;
+    const advances = sumByType.get('ADVANCE') ?? 0;
+    const commissionsPaid = sumByType.get('COMMISSION_PAYMENT') ?? 0;
 
     const netProfit = income - expenses - advances - commissionsPaid;
-
-    // Saldo atual do caixa aberto (se houver) e total de comissões pendentes.
-    const currentRegister = await this.getCurrentCashRegister(tenantId);
-    const pendingCommissions = await prisma.commissionLedger.aggregate({
-      where: { tenant_id: tenantId, status: 'UNPAID' },
-      _sum: { amount_due: true },
-    });
 
     return {
       todayIncome: income,

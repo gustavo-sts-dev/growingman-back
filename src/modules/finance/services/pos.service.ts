@@ -15,42 +15,65 @@ export class PosService {
     const register = await financeService.getCurrentCashRegister(store.tenantId);
     if (!register) throw new AppError('O caixa precisa estar aberto para realizar vendas no balcão.', 400);
 
+    if (items.length === 0) {
+      throw new AppError('A venda precisa conter ao menos um item.', 400);
+    }
+
+    // PERF + SEC: busca TODOS os produtos de uma vez (um findMany com `in`) em vez
+    // de um findUnique por item no loop (N+1). O filtro `tenant_id` + `type` é
+    // EXPLÍCITO — garante que só produtos DESTE tenant entram na venda, sem
+    // depender da injeção automática do tenant (que não se aplica a findUnique).
+    const uniqueIds = [...new Set(items.map((i) => i.catalog_item_id))];
+    const products = await prisma.catalogItem.findMany({
+      where: {
+        id: { in: uniqueIds },
+        tenant_id: store.tenantId,
+        type: 'PRODUCT',
+      },
+    });
+    const productById = new Map(products.map((p) => [p.id, p]));
+
+    // Valida existência/propriedade e estoque ANTES de abrir a transação.
     let totalAmount = 0;
+    // Agrega quantidades por produto (o mesmo item pode vir repetido no payload).
+    const qtyById = new Map<string, number>();
+    for (const item of items) {
+      if (item.quantity <= 0) {
+        throw new AppError('Quantidade inválida na venda.', 400);
+      }
+      qtyById.set(item.catalog_item_id, (qtyById.get(item.catalog_item_id) ?? 0) + item.quantity);
+    }
+
+    for (const [id, qty] of qtyById) {
+      const product = productById.get(id);
+      if (!product) {
+        throw new AppError(`Item ${id} não é um produto válido deste estabelecimento.`, 400);
+      }
+      if (product.stock_quantity < qty) {
+        throw new AppError(`Estoque insuficiente para o produto ${product.name}. Disponível: ${product.stock_quantity}`, 400);
+      }
+      totalAmount += Number(product.base_price) * qty;
+    }
 
     await prisma.$transaction(async (tx) => {
-      for (const item of items) {
-        // 1. Busca o produto
-        const product = await tx.catalogItem.findUnique({
-          where: { id: item.catalog_item_id }
-        });
-
-        if (!product || product.type !== 'PRODUCT') {
-          throw new AppError(`Item ${item.catalog_item_id} não é um produto válido.`, 400);
-        }
-
-        if (product.stock_quantity < item.quantity) {
-          throw new AppError(`Estoque insuficiente para o produto ${product.name}. Disponível: ${product.stock_quantity}`, 400);
-        }
-
-        // 2. Subtrai o estoque
+      // Decrementa o estoque de cada produto (quantidades já agregadas/validadas).
+      for (const [id, qty] of qtyById) {
         await tx.catalogItem.update({
-          where: { id: product.id },
-          data: { stock_quantity: { decrement: item.quantity } }
+          where: { id },
+          data: { stock_quantity: { decrement: qty } },
         });
-
-        totalAmount += Number(product.base_price) * item.quantity;
       }
 
-      // 3. Registra a transação no caixa
+      // Registra a transação no caixa.
       await tx.transaction.create({
         data: {
           tenant_id: store.tenantId,
           cash_register_id: register.id,
           type: 'INCOME',
           amount: totalAmount,
-          payment_method: paymentMethod as any,
-          description: `Venda PDV Balcão - ${items.length} itens. ${notes || ''}`
-        }
+          payment_method: paymentMethod as Prisma.TransactionCreateInput['payment_method'],
+          description: `Venda PDV Balcão - ${items.length} itens. ${notes || ''}`,
+        },
       });
     });
 
