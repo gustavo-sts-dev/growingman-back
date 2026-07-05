@@ -1,26 +1,31 @@
 import { FastifyInstance } from 'fastify';
-import { dashboardController, barberStatsQuerySchema, overviewQuerySchema } from './controllers/dashboard.controller';
+import { dashboardController } from './controllers/dashboard.controller';
 
 export async function dashboardRoutes(app: FastifyInstance) {
-  app.register(async (protectedRoutes) => {
-    protectedRoutes.addHook('onRequest', app.authenticate);
+  app.get('/overview', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN', 'BARBER'])],
+    schema: {
+      tags: ['Dashboard'],
+      summary: 'Get system overview stats',
+      security: [{ bearerAuth: [] }]
+    }
+  }, dashboardController.getOverview as any);
 
-    protectedRoutes.get('/overview', {
-      schema: {
-        tags: ['Dashboard'],
-        summary: 'Get system overview stats',
-        querystring: overviewQuerySchema,
-        security: [{ bearerAuth: [] }]
-      }
-    }, dashboardController.getOverview);
+  app.get('/revenue-series', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN', 'BARBER'])],
+    schema: {
+      tags: ['Dashboard'],
+      summary: 'Get revenue & bookings series (last 7 days)',
+      security: [{ bearerAuth: [] }]
+    }
+  }, dashboardController.getRevenueSeries as any);
 
-    protectedRoutes.get('/barbers', {
-      schema: {
-        tags: ['Dashboard'],
-        summary: 'Get rich stats per barber',
-        querystring: barberStatsQuerySchema,
-        security: [{ bearerAuth: [] }]
-      }
-    }, dashboardController.getBarberStats);
-  });
+  app.get('/my-stats', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN', 'BARBER'])],
+    schema: {
+      tags: ['Dashboard'],
+      summary: 'Get the authenticated barber own performance stats',
+      security: [{ bearerAuth: [] }]
+    }
+  }, dashboardController.getMyStats as any);
 }

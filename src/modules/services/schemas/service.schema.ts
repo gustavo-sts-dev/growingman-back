@@ -1,11 +1,20 @@
 import { z } from 'zod';
 
+export const serviceCategoryEnum = z.enum([
+  'corte',
+  'barba',
+  'combo',
+  'tratamento',
+  'outros',
+]);
+
 export const createServiceSchema = z.object({
-  name: z.string().min(3),
-  description: z.string().optional(),
-  price: z.number().min(0),
-  duration: z.number().min(15),
-  category: z.enum(['corte', 'barba', 'combo', 'tratamento', 'outros']).default('outros'),
+  name: z.string({ message: 'Nome é obrigatório' }).trim().min(3, 'Nome deve ter ao menos 3 caracteres').max(255),
+  description: z.string().trim().max(1000).optional(),
+  price: z.number({ message: 'Preço é obrigatório' }).min(0, 'Preço não pode ser negativo'),
+  duration: z.number({ message: 'Duração é obrigatória' }).int().min(5, 'Duração mínima de 5 minutos'),
+  category: serviceCategoryEnum.default('outros'),
+  fidelityPoints: z.number().int().min(0).optional(),
   icon: z.string().optional(),
   iconType: z.enum(['fontawesome', 'emoji']).default('emoji'),
   isActive: z.boolean().default(true),
@@ -14,11 +23,16 @@ export const createServiceSchema = z.object({
 export const updateServiceSchema = createServiceSchema.partial();
 
 export const serviceIdparamSchema = z.object({
-  serviceId: z.string(),
+  serviceId: z.string().uuid('ID de serviço inválido'),
 });
 
 export const serviceFilterSchema = z.object({
   isActive: z.coerce.boolean().optional(),
   category: z.string().optional(),
   name: z.string().optional(),
+  tenantId: z.string().optional(),
 });
+
+export type CreateServiceInput = z.infer<typeof createServiceSchema>;
+export type UpdateServiceInput = z.infer<typeof updateServiceSchema>;
+export type ServiceFilterInput = z.infer<typeof serviceFilterSchema>;

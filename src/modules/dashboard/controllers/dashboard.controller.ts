@@ -1,50 +1,46 @@
 import { FastifyReply, FastifyRequest } from "fastify";
 import { dashboardService } from "../services/dashboard.service";
-import { z } from "zod";
-
-const overviewQuerySchema = z.object({
-  timeRange: z
-    .enum(["hoje", "semana", "mes", "trimestre", "semestre", "ano"])
-    .optional()
-    .default("mes"),
-  barberId: z.string().optional(),
-});
-
-const barberStatsQuerySchema = z.object({
-  page: z.coerce.number().default(1),
-  limit: z.coerce.number().default(10),
-  search: z.string().optional(),
-  status: z.enum(["all", "active", "inactive"]).default("all"),
-});
+import { barberService } from "../../barbers/services/barber.service";
+import { AppError } from "../../../shared/errors/AppError";
 
 export class DashboardController {
-  async getOverview(
-    req: FastifyRequest<{ Querystring: z.infer<typeof overviewQuerySchema> }>,
-    reply: FastifyReply,
-  ) {
-    const query = req.query;
-    let { timeRange, barberId } = query;
+  async getOverview(req: FastifyRequest, reply: FastifyReply) {
+    const tenantId = (req.user as any)?.tenantId;
+    const role = (req.user as any)?.role;
+    const barberId = role === 'BARBER' ? (req.user as any)?.id : undefined;
 
-    const user = req.user;
-
-    if (user && user.role !== 'admin') {
-      barberId = user.id;
+    if (!tenantId) {
+      throw new AppError('Acesso não autorizado', 401);
     }
 
-    const result = await dashboardService.getOverviewStats(timeRange as any, barberId);
+    const result = await dashboardService.getOverviewStats(tenantId, barberId);
     return reply.send(result);
   }
 
-  async getBarberStats(
-    req: FastifyRequest<{
-      Querystring: z.infer<typeof barberStatsQuerySchema>;
-    }>,
-    reply: FastifyReply,
-  ) {
-    const result = await dashboardService.getBarberStats(req.query);
+  async getRevenueSeries(req: FastifyRequest, reply: FastifyReply) {
+    const tenantId = (req.user as any)?.tenantId;
+    const role = (req.user as any)?.role;
+    const barberId = role === 'BARBER' ? (req.user as any)?.id : undefined;
+
+    if (!tenantId) {
+      throw new AppError('Acesso não autorizado', 401);
+    }
+
+    const result = await dashboardService.getRevenueSeries(tenantId, 7, barberId);
+    return reply.send(result);
+  }
+
+  /** Desempenho do próprio barbeiro autenticado (não precisa de ID na URL). */
+  async getMyStats(req: FastifyRequest, reply: FastifyReply) {
+    const tenantId = (req.user as any)?.tenantId;
+    const userId = (req.user as any)?.id;
+    if (!tenantId || !userId) {
+      throw new AppError('Acesso não autorizado', 401);
+    }
+
+    const result = await barberService.getStats(userId, tenantId);
     return reply.send(result);
   }
 }
 
 export const dashboardController = new DashboardController();
-export { barberStatsQuerySchema, overviewQuerySchema };

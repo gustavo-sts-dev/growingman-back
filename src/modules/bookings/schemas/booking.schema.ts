@@ -8,6 +8,8 @@ export const createBookingSchema = z.object({
   date: z.string(),
   time: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
   notes: z.string().max(500).optional(),
+  payNow: z.boolean().optional(),
+  customerCpf: z.string().optional().refine(val => !val || val.replace(/\D/g, '').length === 11, 'CPF inválido'),
 });
 
 export const updateBookingStatusSchema = z.object({
@@ -27,4 +29,10 @@ export const bookingFilterSchema = z.object({
 
 export const bookingIdParamSchema = z.object({
   bookingId: z.string()
+});
+
+export const availabilityQuerySchema = z.object({
+  barberId: z.string(),
+  date: z.string(),
+  serviceId: z.string()
 });

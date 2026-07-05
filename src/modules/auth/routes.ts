@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
 import { authController } from './controllers/auth.controller';
-import { loginSchema, loginResponseSchema, refreshTokenSchema, refreshResponseSchema, checkAdminExistsResponseSchema, registerSchema, changePasswordSchema } from './schemas/auth.schema';
+import { loginSchema, loginResponseSchema, refreshTokenSchema, refreshResponseSchema, checkAdminExistsResponseSchema, registerSchema, changePasswordSchema, forgotPasswordSchema, resetPasswordSchema } from './schemas/auth.schema';
 
 export async function authRoutes(app: FastifyInstance) {
   app.withTypeProvider<ZodTypeProvider>().post('/login', {
@@ -90,4 +90,63 @@ export async function authRoutes(app: FastifyInstance) {
       security: [{ bearerAuth: [] }]
     }
   }, authController.me);
+
+  app.withTypeProvider<ZodTypeProvider>().post('/forgot-password', {
+    config: {
+      rateLimit: {
+        max: 3,
+        timeWindow: '1 hour'
+      }
+    },
+    schema: {
+      tags: ['Auth'],
+      summary: 'Request password reset email',
+      body: forgotPasswordSchema,
+    }
+  }, authController.forgotPassword);
+
+  app.withTypeProvider<ZodTypeProvider>().post('/reset-password', {
+    config: {
+      rateLimit: {
+        max: 5,
+        timeWindow: '15 minutes'
+      }
+    },
+    schema: {
+      tags: ['Auth'],
+      summary: 'Reset password using token',
+      body: resetPasswordSchema,
+    }
+  }, authController.resetPassword);
+
+  // --- Customer Auth ---
+  const { requestPinSchema, verifyPinSchema } = await import('./schemas/auth.schema');
+  
+  app.withTypeProvider<ZodTypeProvider>().post('/customer/request-pin', {
+    config: {
+      rateLimit: {
+        max: 3,
+        timeWindow: '5 minutes'
+      }
+    },
+    schema: {
+      tags: ['Auth', 'Customer'],
+      summary: 'Request OTP pin via WhatsApp',
+      body: requestPinSchema,
+    }
+  }, authController.requestPin);
+
+  app.withTypeProvider<ZodTypeProvider>().post('/customer/verify-pin', {
+    config: {
+      rateLimit: {
+        max: 5,
+        timeWindow: '5 minutes'
+      }
+    },
+    schema: {
+      tags: ['Auth', 'Customer'],
+      summary: 'Verify OTP pin and login',
+      body: verifyPinSchema,
+    }
+  }, authController.verifyPin);
 }

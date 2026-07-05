@@ -1,75 +1,73 @@
 import { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import { ZodTypeProvider } from 'fastify-type-provider-zod';
+import { Role } from '@prisma/client';
 import { bookingController } from './controllers/booking.controller';
-import { blockedSlotController } from './controllers/blocked-slot.controller';
-import { createBookingSchema, updateBookingStatusSchema, bookingFilterSchema, bookingIdParamSchema } from './schemas/booking.schema';
+import {
+  createBookingSchema,
+  updateBookingStatusSchema,
+  bookingFilterSchema,
+  bookingIdParamSchema,
+  availabilityQuerySchema,
+} from './schemas/booking.schema';
+import {
+  createBlockedSlotSchema,
+  blockedSlotFilterSchema,
+  blockedSlotIdParamSchema,
+} from './schemas/blocked-slot.schema';
 import z from 'zod';
+import { blockedSlotController } from './controllers/blocked-slot.controller';
+
+// Papéis de gestão da agenda: admin, recepção e o próprio barbeiro.
+// CLIENT não pode gerir/visualizar a agenda administrativa.
+const MANAGEMENT_ROLES: Role[] = ['TENANT_ADMIN', 'RECEPTIONIST', 'BARBER'];
 
 export async function bookingRoutes(app: FastifyInstance) {
   // Public Routes (Booking Page)
-  app.withTypeProvider<ZodTypeProvider>().post('/', {
+  app.post('/', {
     config: {
       rateLimit: {
-        max: 2,
+        max: 15,
         timeWindow: '1 hour'
       }
     },
     schema: {
       tags: ['Bookings'],
       summary: 'Create a new booking',
-      body: createBookingSchema
+      body: createBookingSchema,
     }
-  }, bookingController.create);
+  }, bookingController.create as any);
 
-  app.withTypeProvider<ZodTypeProvider>().get('/availability', {
+  app.get('/availability', {
     schema: {
       tags: ['Bookings'],
-      summary: 'Check availability for a barber on a date',
-      querystring: z.object({
-        barberId: z.string(),
-        date: z.string()
-      })
+      summary: 'Get available times for a barber on a specific date',
+      querystring: availabilityQuerySchema,
     }
-  }, bookingController.checkAvailability);
+  }, bookingController.getAvailability as any);
 
   // Authenticated Routes (Admin/Barber Panel)
-  app.withTypeProvider<ZodTypeProvider>().get('/', {
-    onRequest: [app.authenticate],
+  app.get('/', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
       tags: ['Bookings'],
       summary: 'List bookings',
       querystring: bookingFilterSchema,
       security: [{ bearerAuth: [] }]
     }
-  }, bookingController.list);
+  }, bookingController.list as any);
 
-  app.withTypeProvider<ZodTypeProvider>().get('/customers', {
-    onRequest: [app.authenticate],
-    schema: {
-      tags: ['Bookings', 'Customers'],
-      summary: 'List customers',
-      querystring: z.object({
-        page: z.coerce.number().optional().default(1),
-        limit: z.coerce.number().optional().default(20),
-        search: z.string().optional(),
-        barberId: z.string().optional()
-      }),
-      security: [{ bearerAuth: [] }]
-    }
-  }, bookingController.getCustomers);
-
-  app.withTypeProvider<ZodTypeProvider>().get('/:bookingId', {
-    onRequest: [app.authenticate],
+  app.get('/:bookingId', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
       tags: ['Bookings'],
       summary: 'Get booking by ID',
       params: bookingIdParamSchema,
       security: [{ bearerAuth: [] }]
     }
-  }, bookingController.getById);
+  }, bookingController.getById as any);
 
-  app.withTypeProvider<ZodTypeProvider>().patch('/:bookingId/status', {
-    onRequest: [app.authenticate],
+  app.patch('/:bookingId/status', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
       tags: ['Bookings'],
       summary: 'Update booking status',
@@ -77,52 +75,47 @@ export async function bookingRoutes(app: FastifyInstance) {
       body: updateBookingStatusSchema,
       security: [{ bearerAuth: [] }]
     }
-  }, bookingController.updateStatus);
+  }, bookingController.updateStatus as any);
 
-  app.withTypeProvider<ZodTypeProvider>().patch('/:bookingId/cancel', {
-    onRequest: [app.authenticate],
+  // MVP-S3-2: Checkout / finalização (registra comissão + fidelidade)
+  app.post('/:bookingId/checkout', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
       tags: ['Bookings'],
-      summary: 'Cancel booking',
+      summary: 'Finalize (checkout) a confirmed booking',
       params: bookingIdParamSchema,
-      body: {
-        type: 'object',
-        properties: {
-          cancellationReason: { type: 'string' }
-        }
-      },
       security: [{ bearerAuth: [] }]
     }
-  }, bookingController.cancel);
+  }, bookingController.checkout as any);
 
   // Blocked Slots Routes
-  app.withTypeProvider<ZodTypeProvider>().post('/blocked-slots', {
-    onRequest: [app.authenticate],
+  app.post('/blocked-slots', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
-      tags: ['Bookings'],
-      summary: 'Block a time slot',
+      tags: ['Bookings', 'Blocked Slots'],
+      summary: 'Create blocked slot',
+      body: createBlockedSlotSchema,
       security: [{ bearerAuth: [] }]
     }
-  }, blockedSlotController.create);
+  }, blockedSlotController.create as any);
 
-  app.withTypeProvider<ZodTypeProvider>().get('/blocked-slots', {
-    onRequest: [app.authenticate],
+  app.get('/blocked-slots', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
-      tags: ['Bookings'],
+      tags: ['Bookings', 'Blocked Slots'],
       summary: 'List blocked slots',
+      querystring: blockedSlotFilterSchema,
       security: [{ bearerAuth: [] }]
     }
-  }, blockedSlotController.list);
+  }, blockedSlotController.list as any);
 
-  app.withTypeProvider<ZodTypeProvider>().delete('/blocked-slots/:id', {
-    onRequest: [app.authenticate],
+  app.delete('/blocked-slots/:id', {
+    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
     schema: {
-      tags: ['Bookings'],
-      summary: 'Delete a blocked slot',
+      tags: ['Bookings', 'Blocked Slots'],
+      summary: 'Delete blocked slot',
+      params: blockedSlotIdParamSchema,
       security: [{ bearerAuth: [] }]
     }
-  }, async (req: FastifyRequest, reply: FastifyReply) => {
-    const { blockedSlotController } = await import('./controllers/blocked-slot.controller');
-    return blockedSlotController.delete(req, reply);
-  });
+  }, blockedSlotController.delete as any);
 }

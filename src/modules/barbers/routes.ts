@@ -1,11 +1,10 @@
 import { FastifyInstance } from 'fastify';
 import { barberController } from './controllers/barber.controller';
-import { googleCalendarController } from './controllers/google-calendar.controller';
 import { createBarberSchema, updateBarberSchema, barberFilterSchema, barberIdParamSchema } from './schemas/barber.schema';
 
 export async function barberRoutes(app: FastifyInstance) {
 
-
+  // Public Routes
   app.get('/', {
     schema: {
       tags: ['Barbers'],
@@ -22,77 +21,81 @@ export async function barberRoutes(app: FastifyInstance) {
     },
   }, barberController.getById);
 
-  app.get('/:barberId/stats', {
-    schema: {
-      tags: ['Barbers'],
-      summary: 'Get barber statistics',
-      params: barberIdParamSchema,
-    },
-  }, barberController.getStats);
-
   // Rota pública para callback do Google (autenticação via state param)
-  app.get('/google-calendar/callback', {
+  /* app.get('/google-calendar/callback', {
     schema: {
       tags: ['Google Calendar'],
       summary: 'Google Calendar OAuth callback',
     },
-  }, googleCalendarController.handleCallback);
+  }, googleCalendarController.handleCallback); */
 
+  // Protected Routes (Admin only)
+  app.get('/:barberId/stats', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Get barber statistics (Admin only)',
+      params: barberIdParamSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, barberController.getStats as any);
 
-  app.register(async (protectedRoutes) => {
-    protectedRoutes.addHook('onRequest', app.authenticate);
+  app.post('/', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Create a new barber (Admin only)',
+      body: createBarberSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, barberController.create as any);
 
-    protectedRoutes.post('/', {
-      schema: {
-        tags: ['Barbers'],
-        summary: 'Create a new barber',
-        body: createBarberSchema,
-        security: [{ bearerAuth: [] }]
-      },
-    }, barberController.create);
+  app.put('/:barberId', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Update a barber (Admin only)',
+      params: barberIdParamSchema,
+      body: updateBarberSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, barberController.update as any);
 
-    protectedRoutes.put('/:barberId', {
-      schema: {
-        tags: ['Barbers'],
-        summary: 'Update a barber',
-        params: barberIdParamSchema,
-        body: updateBarberSchema,
-        security: [{ bearerAuth: [] }]
-      },
-    }, barberController.update);
+  app.delete('/:barberId', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Delete a barber (Admin only)',
+      params: barberIdParamSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, barberController.delete as any);
 
-    protectedRoutes.delete('/:barberId', {
-      schema: {
-        tags: ['Barbers'],
-        summary: 'Delete a barber',
-        params: barberIdParamSchema,
-        security: [{ bearerAuth: [] }]
-      },
-    }, barberController.delete);
+  // Google Calendar routes (require authentication)
+  /* app.get('/google-calendar/auth-url', {
+    onRequest: [app.authenticate],
+    schema: {
+      tags: ['Google Calendar'],
+      summary: 'Get Google Calendar OAuth URL',
+      security: [{ bearerAuth: [] }]
+    },
+  }, googleCalendarController.getAuthUrl);
 
-    // Google Calendar routes
-    protectedRoutes.get('/google-calendar/auth-url', {
-      schema: {
-        tags: ['Google Calendar'],
-        summary: 'Get Google Calendar OAuth URL',
-        security: [{ bearerAuth: [] }]
-      },
-    }, googleCalendarController.getAuthUrl);
+  app.get('/google-calendar/status', {
+    onRequest: [app.authenticate],
+    schema: {
+      tags: ['Google Calendar'],
+      summary: 'Get Google Calendar connection status',
+      security: [{ bearerAuth: [] }]
+    },
+  }, googleCalendarController.getStatus);
 
-    protectedRoutes.get('/google-calendar/status', {
-      schema: {
-        tags: ['Google Calendar'],
-        summary: 'Get Google Calendar connection status',
-        security: [{ bearerAuth: [] }]
-      },
-    }, googleCalendarController.getStatus);
-
-    protectedRoutes.delete('/google-calendar/disconnect', {
-      schema: {
-        tags: ['Google Calendar'],
-        summary: 'Disconnect Google Calendar',
-        security: [{ bearerAuth: [] }]
-      },
-    }, googleCalendarController.disconnect);
-  });
+  app.delete('/google-calendar/disconnect', {
+    onRequest: [app.authenticate],
+    schema: {
+      tags: ['Google Calendar'],
+      summary: 'Disconnect Google Calendar',
+      security: [{ bearerAuth: [] }]
+    },
+  }, googleCalendarController.disconnect); */
 }

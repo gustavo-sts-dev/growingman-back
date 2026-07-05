@@ -6,6 +6,7 @@ let redisClient: Redis | undefined;
 if (env.REDIS_URL) {
   redisClient = new Redis(env.REDIS_URL, {
     lazyConnect: true,
+    enableReadyCheck: true,
     maxRetriesPerRequest: null,
     retryStrategy(times) {
       if (times > 3) {
@@ -15,10 +16,8 @@ if (env.REDIS_URL) {
       return times * 200;
     },
     reconnectOnError: (err) => {
-      const targetError = 'READONLY';
-      if (err.message.includes(targetError)) return true;
-      return false;
-    }
+      return err.message.includes('READONLY');
+    },
   });
 
   redisClient.on('error', (err) => console.error('❌ Redis Client Error', err));

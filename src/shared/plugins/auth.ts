@@ -1,6 +1,6 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import fastifyPlugin from "fastify-plugin";
-import { BlacklistedToken } from "../../modules/auth/models/token.model";
+import { tenantStorage } from "./prisma";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -16,7 +16,14 @@ export const authPlugin = fastifyPlugin(async (app: FastifyInstance) => {
     "authenticate",
     async (request: FastifyRequest, reply: FastifyReply) => {
       try {
-        const token = request.cookies.accessToken;
+        // Aceita token via Cookie ou Header Authorization
+        const authHeader = request.headers.authorization;
+        const cookieToken = request.cookies?.accessToken;
+
+        let token = cookieToken;
+        if (authHeader && authHeader.startsWith('Bearer ')) {
+          token = authHeader.split(' ')[1];
+        }
 
         if (!token) {
           return reply.status(401).send({
@@ -25,29 +32,32 @@ export const authPlugin = fastifyPlugin(async (app: FastifyInstance) => {
           });
         }
 
-        // CORREÇÃO: Fazemos o cast para o tipo payload definido na interface do plugin
-        const decoded = (await app.jwt.verify(token)) as any;
+        const decoded = (await app.jwt.verify(token)) as {
+          sub: string;
+          tenantId: string;
+          role: string;
+          type?: string;
+        };
 
-        // Validação manual de segurança para garantir que o payload tem a estrutura certa
-        if (!decoded || decoded.type !== "access") {
+        // SEC: Rejeitar refresh tokens usados como access tokens.
+        // O refresh token contém `type: "refresh"` e não deve ser aceito
+        // como credencial de autenticação (tem payload mínimo e TTL longo).
+        if (decoded.type === 'refresh') {
           return reply.status(401).send({
             message: "Invalid token type",
             code: "UNAUTHORIZED",
           });
         }
 
-        // PERFORMANCE: .lean() para busca ultra-rápida no MongoDB (retorna objeto puro)
-        const isBlacklisted = await BlacklistedToken.findOne({ token }).lean();
-
-        if (isBlacklisted) {
+        if (!decoded || !decoded.tenantId) {
           return reply.status(401).send({
-            message: "Session invalidated",
+            message: "Invalid token structure: missing tenantId",
             code: "UNAUTHORIZED",
           });
         }
 
-        // Sucesso: Injetamos o usuário no request
         request.user = decoded;
+
       } catch (err) {
         return reply.status(401).send({
           message: "Invalid or expired token",
@@ -56,4 +66,19 @@ export const authPlugin = fastifyPlugin(async (app: FastifyInstance) => {
       }
     },
   );
+
+  // Injeta o tenantId no AsyncLocalStorage para o Prisma (isolamento multi-tenant).
+  // Se a rota for pública ou falhar no authenticate, request.user é undefined
+  // e o Prisma continuará funcionando sem filtro automático de tenant.
+  app.addHook('preHandler', (request, _reply, done) => {
+    const tenantId = request.user?.tenantId;
+
+    if (tenantId) {
+      tenantStorage.run({ tenantId }, () => {
+        done();
+      });
+    } else {
+      done();
+    }
+  });
 });

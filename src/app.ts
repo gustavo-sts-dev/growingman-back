@@ -9,10 +9,12 @@ import { serviceRoutes } from './modules/services/routes';
 import { barberRoutes } from './modules/barbers/routes';
 import { bookingRoutes } from './modules/bookings/routes';
 import { authRoutes } from './modules/auth/routes';
-import { reviewRoutes } from './modules/reviews/routes';
-import { settingRoutes } from './modules/settings/routes';
 import { dashboardRoutes } from './modules/dashboard/routes';
-import { auditLogRoutes } from './modules/audit-logs/routes';
+import { paymentRoutes } from './modules/payments/routes';
+import { tenantRoutes } from './modules/tenants/routes';
+import { financeRoutes } from './modules/finance/routes';
+import { crmRoutes } from './modules/crm/routes/crm.routes';
+import { uploadRoutes } from './modules/uploads/routes';
 import { errorHandler } from './shared/errors/errorHandler';
 import { authPlugin } from './shared/plugins/auth';
 import { authorizationPlugin } from './shared/plugins/authorization';
@@ -36,6 +38,12 @@ app.get('/', async () => {
 
 const allowedOrigins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map((origin: string) => origin.trim()) : [];
 
+// Em desenvolvimento, libera qualquer origem da rede local (IP privado) para
+// permitir acesso pelo celular sem precisar listar cada IP manualmente.
+// Em produção, mantém a allowlist estrita de ALLOWED_ORIGINS.
+const isPrivateNetworkOrigin = (origin: string): boolean =>
+  /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+|10\.\d+\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$/.test(origin);
+
 app.register(cors, {
   origin: (origin, callback) => {
     if (!origin) {
@@ -43,17 +51,20 @@ app.register(cors, {
       return;
     }
 
-    if (allowedOrigins.includes(origin)) {
+    const allowed =
+      allowedOrigins.includes(origin) ||
+      (env.NODE_ENV !== 'production' && isPrivateNetworkOrigin(origin));
+
+    if (allowed) {
       callback(null, true);
     } else {
-
       callback(new Error(`Not allowed by CORS`), false);
     }
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'x-requested-with'],
-  exposedHeaders: ['Content-Range', 'X-Content-Range'],
+  exposedHeaders: ['Content-Range', 'X-Content-Range', 'X-Total-Count', 'X-Total-Pages', 'X-Page', 'X-Limit'],
   maxAge: 86400
 });
 
@@ -67,7 +78,9 @@ app.register(helmet, {
         "https://fonts.googleapis.com",
         "https://cdnjs.cloudflare.com",
       ],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
+      // SEC: Removido 'unsafe-inline' do scriptSrc (XSS vector).
+      // Se precisar de scripts inline, usar nonce ou hash específico.
+      scriptSrc: ["'self'"],
       imgSrc: ["'self'", "data:", "https:"],
       connectSrc: [
         "'self'",
@@ -90,13 +103,13 @@ app.register(helmet, {
   },
   crossOriginEmbedderPolicy: false,
   crossOriginResourcePolicy: { policy: "cross-origin" },
-  hsts: {
-    maxAge: 31536000,
-    includeSubDomains: true,
-    preload: true,
-  },
+  // HSTS força HTTPS. Em dev acessamos via http://IP-da-rede (sem TLS), então o
+  // navegador (sobretudo no celular) pode recusar/forçar https inexistente e
+  // quebrar as requisições. Habilita HSTS apenas em produção.
+  hsts: env.NODE_ENV === "production"
+    ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+    : false,
   noSniff: true,
-  xssFilter: true,
   hidePoweredBy: true,
   frameguard: {
     action: "deny",
@@ -143,13 +156,16 @@ if (env.NODE_ENV !== 'production') {
   });
 }
 
+// ── Route Registration ──────────────────────────────────────────────────────
+app.register(tenantRoutes, { prefix: '/api/tenants' });
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(serviceRoutes, { prefix: '/api/services' });
 app.register(barberRoutes, { prefix: '/api/barbers' });
 app.register(bookingRoutes, { prefix: '/api/bookings' });
-app.register(reviewRoutes, { prefix: '/api/reviews' });
-app.register(settingRoutes, { prefix: '/api/settings' });
 app.register(dashboardRoutes, { prefix: '/api/dashboard' });
-app.register(auditLogRoutes, { prefix: '/api/audit-logs' });
+app.register(financeRoutes, { prefix: '/api/finance' });
+app.register(crmRoutes, { prefix: '/api/crm' });
+app.register(uploadRoutes, { prefix: '/api/uploads' });
+app.register(paymentRoutes, { prefix: '/api/webhooks' });
 
 app.setErrorHandler(errorHandler);
