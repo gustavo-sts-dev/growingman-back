@@ -1,37 +1,54 @@
-import { prisma, tenantStorage } from '../../../shared/plugins/prisma';
-import { AppError } from '../../../shared/errors/AppError';
+import { prisma } from '../../../shared/plugins/prisma';
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
+
+export interface ListClientsParams {
+  page?: number;
+  limit?: number;
+}
 
 export class CrmService {
   /**
-   * Lista todos os clientes do tenant com informações de CRM
+   * Lista os clientes do tenant com informações de CRM, PAGINADO.
+   * Antes retornava TODOS os clientes do tenant — em bases grandes isso
+   * transferia milhares de registros (cada um com uma subquery de último
+   * agendamento) numa só resposta. Agora pagina no banco.
    */
-  async listClients(tenantId: string) {
-    // Busca todos os usuários do tipo CLIENT
-    const clients = await prisma.user.findMany({
-      where: {
-        tenant_id: tenantId,
-        role: 'CLIENT'
-      },
-      select: {
-        id: true,
-        name: true,
-        phone: true,
-        email: true,
-        fidelity_points: true,
-        no_show_count: true,
-        created_at: true,
-        // Busca o último agendamento para saber a data da última visita
-        bookings: {
-          where: { status: 'COMPLETED' },
-          orderBy: { start_time: 'desc' },
-          take: 1,
-          select: { start_time: true }
-        }
-      },
-      orderBy: { created_at: 'desc' }
-    });
+  async listClients(tenantId: string, params: ListClientsParams = {}) {
+    const page = params.page && params.page > 0 ? Math.floor(params.page) : 1;
+    const rawLimit = params.limit && params.limit > 0 ? Math.floor(params.limit) : DEFAULT_PAGE_SIZE;
+    const limit = Math.min(rawLimit, MAX_PAGE_SIZE);
 
-    return clients.map(client => {
+    const where = { tenant_id: tenantId, role: 'CLIENT' as const };
+
+    const [rows, total] = await Promise.all([
+      prisma.user.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          email: true,
+          fidelity_points: true,
+          no_show_count: true,
+          created_at: true,
+          // Último agendamento COMPLETED → data da última visita.
+          bookings: {
+            where: { status: 'COMPLETED' },
+            orderBy: { start_time: 'desc' },
+            take: 1,
+            select: { start_time: true },
+          },
+        },
+        orderBy: { created_at: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.user.count({ where }),
+    ]);
+
+    const clients = rows.map(client => {
       const lastVisit = client.bookings[0]?.start_time || null;
       
       // Calcula dias ausente
@@ -56,6 +73,16 @@ export class CrmService {
         days_absent: daysAbsent
       };
     });
+
+    return {
+      clients,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(Math.ceil(total / limit), 1),
+      },
+    };
   }
 }
 

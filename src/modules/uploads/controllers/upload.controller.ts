@@ -2,6 +2,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { storageService } from '../../../shared/services/storage.service';
 import { presignUploadSchema } from '../schemas/upload.schema';
 import { AppError } from '../../../shared/errors/AppError';
+import { requireTenantId } from '../../../shared/utils/require-tenant';
 
 export class UploadController {
   /**
@@ -9,6 +10,10 @@ export class UploadController {
    * Body: { folder, contentType }. Retorna { uploadUrl, publicUrl, key }.
    */
   async presign(req: FastifyRequest, reply: FastifyReply) {
+    // Operação restrita ao tenant autenticado — garante a invariante de sessão
+    // (a rota já exige authorize, mas isso torna a dependência explícita).
+    requireTenantId(req);
+
     const parsed = presignUploadSchema.safeParse(req.body);
     if (!parsed.success) {
       throw new AppError('Dados de upload inválidos.', 400);
