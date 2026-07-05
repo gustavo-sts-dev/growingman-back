@@ -3,8 +3,76 @@ import { prisma } from '../../../shared/plugins/prisma';
 import { asaasService } from '../services/asaas.service';
 import { mercadoPagoService } from '../services/mercadopago.service';
 import { env } from '../../../config/env';
+import { verifyMercadoPagoSignature } from '../utils/mp-signature';
+
+// Normaliza o método de pagamento do Payment para o enum de Transaction.
+function normalizePaymentMethod(method?: string | null): string {
+  const upper = method?.toUpperCase();
+  return ['CASH', 'PIX', 'CREDIT_CARD', 'DEBIT_CARD'].includes(upper || '') ? upper! : 'OTHER';
+}
 
 export class PaymentController {
+
+  /**
+   * Lógica compartilhada entre os webhooks (Asaas e Mercado Pago) após a
+   * validação reversa (zero-trust) ter determinado o status REAL do pagamento.
+   *
+   * - APPROVED: Payment→APPROVED, Booking→CONFIRMED e cria a Transaction INCOME
+   *   (entrada de caixa). A comissão NÃO entra aqui — fonte única é o
+   *   CommissionLedger no checkout (finalizeBooking). Ver LAN-A7.
+   * - REFUNDED: Payment→REFUNDED e Booking→CANCELLED.
+   *
+   * Tudo numa $transaction para atomicidade. `gatewayLabel` só compõe a
+   * descrição da Transaction (ex.: "Asaas" / "Mercado Pago").
+   */
+  private async processPaymentConfirmation(
+    paymentRecord: {
+      id: string;
+      tenant_id: string;
+      booking_id: string;
+      amount: unknown;
+      payment_method?: string | null;
+    },
+    realStatus: 'APPROVED' | 'REFUNDED',
+    gatewayLabel: string,
+  ): Promise<void> {
+    if (realStatus === 'APPROVED') {
+      await prisma.$transaction(async (tx) => {
+        await tx.payment.update({
+          where: { id: paymentRecord.id },
+          data: { status: 'APPROVED' },
+        });
+
+        await tx.booking.update({
+          where: { id: paymentRecord.booking_id },
+          data: { status: 'CONFIRMED' },
+        });
+
+        await tx.transaction.create({
+          data: {
+            tenant_id: paymentRecord.tenant_id,
+            type: 'INCOME',
+            amount: paymentRecord.amount as never,
+            payment_method: normalizePaymentMethod(paymentRecord.payment_method) as never,
+            description: `Pgto Agendamento (${gatewayLabel}) - Booking ${paymentRecord.booking_id.substring(0, 6)}`,
+          },
+        });
+      });
+      return;
+    }
+
+    // REFUNDED
+    await prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: paymentRecord.id },
+        data: { status: 'REFUNDED' },
+      });
+      await tx.booking.update({
+        where: { id: paymentRecord.booking_id },
+        data: { status: 'CANCELLED' },
+      });
+    });
+  }
 
   // Rota pública de Webhook chamada pelo Asaas (Zero-Trust Model)
   webhookAsaas = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -17,7 +85,7 @@ export class PaymentController {
     const { event, payment } = payload;
     const paymentId = payment.id;
 
-    console.log(`[Asaas Webhook] Recebido evento ${event} para o pagamento ${paymentId}`);
+    req.log.info({ event, paymentId }, '[Asaas Webhook] Notificação recebida.');
 
     // 1. Procurar o Pagamento no nosso Banco usando Prisma
     // IMPORTANTE: Como é um webhook externo, não temos o tenantId no Header.
@@ -42,62 +110,19 @@ export class PaymentController {
       const asaasApiKey = paymentRecord.tenant.asaas_wallet_id || undefined;
       const realPaymentStatus = await asaasService.getPaymentStatus(paymentId, asaasApiKey);
 
-      // 3. Máquina de Estado do Pagamento Baseada na Verdade Absoluta
+      // 3. Máquina de Estado do Pagamento (lógica compartilhada com o webhook MP).
       if (realPaymentStatus.status === 'RECEIVED' || realPaymentStatus.status === 'CONFIRMED') {
-        
-        await prisma.$transaction(async (tx) => {
-          // Atualiza a tabela Payment
-          await tx.payment.update({
-            where: { id: paymentRecord.id },
-            data: { status: 'APPROVED' }
-          });
-
-          // Atualiza o Agendamento (Booking)
-          await tx.booking.update({
-            where: { id: paymentRecord.booking_id },
-            data: { status: 'CONFIRMED' }
-          });
-
-          // MÓDULO FINANCEIRO: Registrar a entrada automática
-          const methodStr = paymentRecord.payment_method?.toUpperCase();
-          const pMethod = ['CASH', 'PIX', 'CREDIT_CARD', 'DEBIT_CARD'].includes(methodStr || '') ? methodStr : 'OTHER';
-          
-          await tx.transaction.create({
-            data: {
-              tenant_id: paymentRecord.tenant_id,
-              type: 'INCOME',
-              amount: paymentRecord.amount,
-              payment_method: pMethod as any,
-              description: `Pgto Agendamento (Asaas) - Booking ${paymentRecord.booking_id.substring(0,6)}`
-            }
-          });
-
-          // Comissão NÃO é registrada aqui: fonte única = CommissionLedger no
-          // checkout (finalizeBooking). Ver LAN-A7.
-        });
-
-        console.log(`[Asaas Webhook] Pagamento ${paymentId} confirmado e validado!`);
-
+        await this.processPaymentConfirmation(paymentRecord, 'APPROVED', 'Asaas');
+        req.log.info({ paymentId }, '[Asaas Webhook] Pagamento confirmado e validado.');
       } else if (realPaymentStatus.status === 'REFUNDED') {
-        
-        await prisma.$transaction(async (tx) => {
-          await tx.payment.update({
-            where: { id: paymentRecord.id },
-            data: { status: 'REFUNDED' }
-          });
-
-          await tx.booking.update({
-            where: { id: paymentRecord.booking_id },
-            data: { status: 'CANCELLED' }
-          });
-        });
-
+        await this.processPaymentConfirmation(paymentRecord, 'REFUNDED', 'Asaas');
+        req.log.info({ paymentId }, '[Asaas Webhook] Pagamento estornado.');
       } else {
-        console.log(`[Asaas Webhook] Status atual é ${realPaymentStatus.status}, aguardando...`);
+        req.log.info({ paymentId, status: realPaymentStatus.status }, '[Asaas Webhook] Aguardando status final.');
       }
 
     } catch (error) {
-      console.error(`[Asaas Webhook] Falha na validação Zero-Trust:`, error);
+      req.log.error({ err: error, paymentId }, '[Asaas Webhook] Falha na validação Zero-Trust.');
       return reply.status(500).send({ message: 'Erro ao validar fatura no gateway' });
     }
 
@@ -129,30 +154,41 @@ export class PaymentController {
 
     const paymentId = rawPaymentId != null ? String(rawPaymentId) : undefined;
 
-    console.log(`[MP Webhook] Recebida notificação para o pagamento ${paymentId ?? '(sem id)'}`);
+    req.log.info({ paymentId: paymentId ?? null }, '[MP Webhook] Notificação recebida.');
 
     if (!paymentId) {
       // Sem id não há o que processar; devolve 200 para o MP não re-tentar em loop.
       return reply.send({ received: true, ignored: true, reason: 'No payment id in notification' });
     }
 
-    // 2. VALIDAÇÃO DE ASSINATURA (x-signature).
-    // O MP assina os webhooks. A verificação é HMAC-SHA256 sobre um "manifest"
-    // (id + request-id + ts), comparado ao hash do header x-signature (v1=...).
-    // TODO(SEC-2-1): implementar o cálculo do HMAC exatamente como a doc do MP
-    // especifica (manifest `id:...;request-id:...;ts:...;`) e comparar com timing-safe.
-    // Por ora o gancho está pronto: sem o secret configurado, apenas avisamos e
-    // prosseguimos (para não travar em dev); com secret, ainda é um TODO validar.
-    const signatureHeader = req.headers['x-signature'];
-    if (!env.MERCADO_PAGO_WEBHOOK_SECRET) {
-      console.warn(
-        '[MP Webhook] MERCADO_PAGO_WEBHOOK_SECRET não configurado — assinatura NÃO validada (SEC-2-1). Prosseguindo (dev).'
-      );
-    } else if (!signatureHeader) {
-      console.warn('[MP Webhook] Header x-signature ausente na notificação (SEC-2-1). Prosseguindo por ora.');
+    // 2. VALIDAÇÃO DE ASSINATURA (x-signature) — SEC-2-1.
+    // Política fail-closed em produção / fail-open só em dev:
+    //  - Com MERCADO_PAGO_WEBHOOK_SECRET configurado: HMAC-SHA256 é OBRIGATÓRIO.
+    //    Assinatura ausente/inválida → 401, sem tocar no banco.
+    //  - Sem o secret (dev/local): prossegue com um aviso, para não travar testes
+    //    manuais. NUNCA rode produção sem o secret.
+    if (env.MERCADO_PAGO_WEBHOOK_SECRET) {
+      const signatureHeader = req.headers['x-signature'] as string | undefined;
+      const requestId = req.headers['x-request-id'] as string | undefined;
+
+      const valid = verifyMercadoPagoSignature({
+        secret: env.MERCADO_PAGO_WEBHOOK_SECRET,
+        signatureHeader,
+        requestId,
+        dataId: paymentId,
+      });
+
+      if (!valid) {
+        req.log.warn(
+          { paymentId, hasSignature: Boolean(signatureHeader) },
+          '[MP Webhook] Assinatura HMAC inválida ou ausente (SEC-2-1). Rejeitando.',
+        );
+        return reply.status(401).send({ message: 'Assinatura do webhook inválida' });
+      }
     } else {
-      // TODO(SEC-2-1): validar signatureHeader com HMAC-SHA256(secret, manifest)
-      // e rejeitar (401) se não bater. Gancho pronto; algoritmo a confirmar na doc.
+      req.log.warn(
+        '[MP Webhook] MERCADO_PAGO_WEBHOOK_SECRET não configurado — assinatura NÃO validada (SEC-2-1). Só aceitável em dev.',
+      );
     }
 
     // 3. Procurar o Pagamento no nosso Banco (busca GLOBAL, sem tenantStorage —
@@ -174,7 +210,7 @@ export class PaymentController {
     // 4. IDEMPOTÊNCIA: se o Payment já foi processado (APPROVED/REFUNDED),
     // retorna cedo — não reprocessa nem duplica Transaction.
     if (paymentRecord.status === 'APPROVED' || paymentRecord.status === 'REFUNDED') {
-      console.log(`[MP Webhook] Pagamento ${paymentId} já processado (${paymentRecord.status}). Ignorando.`);
+      req.log.info({ paymentId, status: paymentRecord.status }, '[MP Webhook] Já processado. Ignorando.');
       return reply.send({ received: true, alreadyProcessed: true });
     }
 
@@ -183,68 +219,25 @@ export class PaymentController {
     try {
       const accessToken = paymentRecord.tenant.mp_access_token;
       if (!accessToken) {
-        console.error(`[MP Webhook] Tenant ${paymentRecord.tenant_id} sem mp_access_token.`);
+        req.log.error({ tenantId: paymentRecord.tenant_id }, '[MP Webhook] Tenant sem mp_access_token.');
         return reply.status(500).send({ message: 'Tenant sem credencial do Mercado Pago' });
       }
 
       const realPaymentStatus = await mercadoPagoService.getPaymentStatus(paymentId, accessToken);
 
-      // 6. Máquina de estado baseada na verdade absoluta (status normalizado).
+      // 6. Máquina de estado baseada na verdade absoluta (lógica compartilhada).
       if (realPaymentStatus.status === 'APPROVED') {
-
-        await prisma.$transaction(async (tx) => {
-          // Atualiza a tabela Payment.
-          await tx.payment.update({
-            where: { id: paymentRecord.id },
-            data: { status: 'APPROVED' },
-          });
-
-          // Atualiza o Agendamento (Booking).
-          await tx.booking.update({
-            where: { id: paymentRecord.booking_id },
-            data: { status: 'CONFIRMED' },
-          });
-
-          // MÓDULO FINANCEIRO: Registrar a entrada automática (espelha o webhookAsaas).
-          const methodStr = paymentRecord.payment_method?.toUpperCase();
-          const pMethod = ['CASH', 'PIX', 'CREDIT_CARD', 'DEBIT_CARD'].includes(methodStr || '') ? methodStr : 'OTHER';
-
-          await tx.transaction.create({
-            data: {
-              tenant_id: paymentRecord.tenant_id,
-              type: 'INCOME',
-              amount: paymentRecord.amount,
-              payment_method: pMethod as any,
-              description: `Pgto Agendamento (Mercado Pago) - Booking ${paymentRecord.booking_id.substring(0, 6)}`,
-            },
-          });
-
-          // Comissão NÃO é registrada aqui: fonte única = CommissionLedger no
-          // checkout (finalizeBooking). Ver LAN-A7.
-        });
-
-        console.log(`[MP Webhook] Pagamento ${paymentId} confirmado e validado!`);
-
+        await this.processPaymentConfirmation(paymentRecord, 'APPROVED', 'Mercado Pago');
+        req.log.info({ paymentId }, '[MP Webhook] Pagamento confirmado e validado.');
       } else if (realPaymentStatus.status === 'REFUNDED') {
-
-        await prisma.$transaction(async (tx) => {
-          await tx.payment.update({
-            where: { id: paymentRecord.id },
-            data: { status: 'REFUNDED' },
-          });
-
-          await tx.booking.update({
-            where: { id: paymentRecord.booking_id },
-            data: { status: 'CANCELLED' },
-          });
-        });
-
+        await this.processPaymentConfirmation(paymentRecord, 'REFUNDED', 'Mercado Pago');
+        req.log.info({ paymentId }, '[MP Webhook] Pagamento estornado.');
       } else {
-        console.log(`[MP Webhook] Status atual é ${realPaymentStatus.status}, aguardando...`);
+        req.log.info({ paymentId, status: realPaymentStatus.status }, '[MP Webhook] Aguardando status final.');
       }
 
     } catch (error) {
-      console.error(`[MP Webhook] Falha na validação Zero-Trust:`, error);
+      req.log.error({ err: error, paymentId }, '[MP Webhook] Falha na validação Zero-Trust.');
       return reply.status(500).send({ message: 'Erro ao validar pagamento no gateway' });
     }
 

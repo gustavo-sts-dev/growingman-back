@@ -1,6 +1,10 @@
 import { env } from '../../../config/env';
 import { AppError } from '../../../shared/errors/AppError';
 
+// Timeout (ms) das chamadas HTTP ao Asaas. Evita request pendurada quando o
+// gateway está lento/indisponível (AbortSignal.timeout aborta e cai no catch).
+const ASAAS_HTTP_TIMEOUT_MS = 10_000;
+
 interface CustomerResponse {
   id: string;
   name: string;
@@ -16,6 +20,13 @@ interface PaymentResponse {
   status: string;
 }
 
+/**
+ * @internal Gera um CPF sintaticamente válido APENAS para o ambiente de
+ * SANDBOX/testes do Asaas (que exige um CPF no cadastro de customer mas não o
+ * valida contra a Receita). NUNCA usar em produção nem para qualquer finalidade
+ * real — é um dado fictício. Math.random é aceitável aqui: não há requisito de
+ * imprevisibilidade criptográfica para um dado de teste descartável.
+ */
 function generateRandomCpf(): string {
   const random = () => Math.floor(Math.random() * 9);
   const n = Array.from({ length: 9 }, random);
@@ -61,8 +72,9 @@ export class AsaasService {
         email,
         cpfCnpj,
         // Configurações fiscais padrão para subcontas
-        companyType: 'MEI', 
-      })
+        companyType: 'MEI',
+      }),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
@@ -87,7 +99,8 @@ export class AsaasService {
     const response = await fetch(`${this.baseUrl}/customers`, {
       method: 'POST',
       headers: this.getHeaders(tenantApiKey),
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
@@ -132,7 +145,8 @@ export class AsaasService {
     const response = await fetch(`${this.baseUrl}/payments`, {
       method: 'POST',
       headers: this.getHeaders(tenantApiKey),
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
@@ -149,7 +163,8 @@ export class AsaasService {
   async deletePixPayment(paymentId: string, tenantApiKey: string): Promise<void> {
     const response = await fetch(`${this.baseUrl}/payments/${paymentId}`, {
       method: 'DELETE',
-      headers: this.getHeaders(tenantApiKey)
+      headers: this.getHeaders(tenantApiKey),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
@@ -163,7 +178,8 @@ export class AsaasService {
   async getPaymentStatus(paymentId: string, tenantApiKey?: string): Promise<PaymentResponse> {
     const response = await fetch(`${this.baseUrl}/payments/${paymentId}`, {
       method: 'GET',
-      headers: this.getHeaders(tenantApiKey)
+      headers: this.getHeaders(tenantApiKey),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
@@ -178,7 +194,8 @@ export class AsaasService {
   async getPixQrCode(paymentId: string, tenantApiKey?: string): Promise<{ encodedImage: string, payload: string }> {
     const response = await fetch(`${this.baseUrl}/payments/${paymentId}/pixQrCode`, {
       method: 'GET',
-      headers: this.getHeaders(tenantApiKey)
+      headers: this.getHeaders(tenantApiKey),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();

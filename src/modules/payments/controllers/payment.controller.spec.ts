@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import crypto from 'crypto';
 import { PaymentController } from './payment.controller';
 import { prisma } from '../../../shared/plugins/prisma';
 import { mercadoPagoService } from '../services/mercadopago.service';
+import { env } from '../../../config/env';
 
 // Mock do Prisma. $transaction executa o callback com um "tx" que reusa os
 // mesmos mocks (payment/booking/transaction) — suficiente para asserções.
@@ -32,6 +34,14 @@ vi.mock('../services/asaas.service', () => ({
   asaasService: { getPaymentStatus: vi.fn() },
 }));
 
+// env é mockado para tornar os testes de PROCESSAMENTO independentes do .env
+// local. Por padrão, sem webhook secret → validação de assinatura desligada
+// (fail-open em dev), isolando a lógica de processamento. Os testes de
+// ASSINATURA (mais abaixo) sobrescrevem o secret para exercitar o fail-closed.
+vi.mock('../../../config/env', () => ({
+  env: { MERCADO_PAGO_WEBHOOK_SECRET: undefined },
+}));
+
 const mockedPrisma = vi.mocked(prisma, true);
 const mockedMP = vi.mocked(mercadoPagoService, true);
 
@@ -41,6 +51,8 @@ function makeReq(opts: { query?: any; body?: any; headers?: any } = {}) {
     query: opts.query ?? {},
     body: opts.body ?? {},
     headers: opts.headers ?? {},
+    // Logger estruturado (Pino) mockado — o controller usa req.log.*.
+    log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   } as any;
 }
 
@@ -253,5 +265,77 @@ describe('PaymentController.webhookMercadoPago', () => {
       expect.objectContaining({ data: { status: 'CANCELLED' } })
     );
     expect(reply.payload).toEqual({ received: true });
+  });
+});
+
+// SEC-2-1: validação de assinatura HMAC do webhook do Mercado Pago.
+// Quando MERCADO_PAGO_WEBHOOK_SECRET está configurado, a política é fail-closed:
+// assinatura ausente/inválida → 401 e NADA é tocado no banco.
+describe('PaymentController.webhookMercadoPago — HMAC signature (SEC-2-1)', () => {
+  let controller: PaymentController;
+  const SECRET = 'test-webhook-secret';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    controller = new PaymentController();
+    // Liga o fail-closed sobrescrevendo o mock de env deste arquivo.
+    (env as any).MERCADO_PAGO_WEBHOOK_SECRET = SECRET;
+  });
+
+  // Restaura o padrão (secret desligado) para não vazar para outros describes.
+  afterEach(() => {
+    (env as any).MERCADO_PAGO_WEBHOOK_SECRET = undefined;
+  });
+
+  function signatureFor(dataId: string, requestId: string, ts: string): string {
+    const manifest = `id:${dataId.toLowerCase()};request-id:${requestId};ts:${ts};`;
+    const v1 = crypto.createHmac('sha256', SECRET).update(manifest).digest('hex');
+    return `ts=${ts},v1=${v1}`;
+  }
+
+  it('rejects (401) when the x-signature header is missing and does not touch the DB', async () => {
+    const req = makeReq({ query: { 'data.id': 'mp-tx-123' } });
+    const reply = makeReply();
+
+    await controller.webhookMercadoPago(req, reply);
+
+    expect(reply.statusCode).toBe(401);
+    expect(mockedPrisma.payment.findFirst).not.toHaveBeenCalled();
+    expect(mockedMP.getPaymentStatus).not.toHaveBeenCalled();
+  });
+
+  it('rejects (401) when the signature is present but does not match', async () => {
+    const req = makeReq({
+      query: { 'data.id': 'mp-tx-123' },
+      headers: { 'x-signature': 'ts=123,v1=deadbeef', 'x-request-id': 'req-1' },
+    });
+    const reply = makeReply();
+
+    await controller.webhookMercadoPago(req, reply);
+
+    expect(reply.statusCode).toBe(401);
+    expect(mockedPrisma.payment.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('proceeds when the signature is valid', async () => {
+    mockedPrisma.payment.findFirst.mockResolvedValue(null as any); // para no "not found"
+
+    const ts = '1700000000';
+    const req = makeReq({
+      query: { 'data.id': 'mp-tx-123' },
+      headers: {
+        'x-signature': signatureFor('mp-tx-123', 'req-1', ts),
+        'x-request-id': 'req-1',
+      },
+    });
+    const reply = makeReply();
+
+    await controller.webhookMercadoPago(req, reply);
+
+    // Passou da validação de assinatura: chegou a consultar o banco.
+    expect(mockedPrisma.payment.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { gateway_transaction_id: 'mp-tx-123' } }),
+    );
+    expect(reply.statusCode).not.toBe(401);
   });
 });

@@ -2,6 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { env } from '../../../config/env';
 import { AppError } from '../../../shared/errors/AppError';
 
+// Timeout (ms) das chamadas HTTP ao Mercado Pago. Sem isso, um endpoint lento do
+// gateway penduraria a request indefinidamente (e, no webhook, a conexão fica
+// presa segurando um worker). AbortSignal.timeout aborta o fetch e cai no catch.
+const MP_HTTP_TIMEOUT_MS = 10_000;
+
 /**
  * Serviço de pagamento PIX via Mercado Pago (pagamento do CLIENTE / o corte).
  *
@@ -111,6 +116,7 @@ export class MercadoPagoService {
       method: 'POST',
       headers: this.getHeaders(accessToken, randomUUID()),
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(MP_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
@@ -148,6 +154,7 @@ export class MercadoPagoService {
     const response = await fetch(`${this.baseUrl}/v1/payments/${paymentId}`, {
       method: 'GET',
       headers: this.getHeaders(accessToken),
+      signal: AbortSignal.timeout(MP_HTTP_TIMEOUT_MS),
     });
 
     const data = await response.json();
