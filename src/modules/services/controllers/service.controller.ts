@@ -4,6 +4,7 @@ import { createServiceSchema, updateServiceSchema, serviceFilterSchema } from '.
 import { z } from 'zod';
 import { AppError } from '../../../shared/errors/AppError';
 import { resolveOptionalTenantId } from '../../../shared/utils/resolve-tenant';
+import { requireTenantId } from '../../../shared/utils/require-tenant';
 
 export class ServiceController {
   async getAll(req: FastifyRequest<{ Querystring: z.infer<typeof serviceFilterSchema> & { tenantId?: string } }>, reply: FastifyReply) {
@@ -32,8 +33,7 @@ export class ServiceController {
   }
 
   async create(req: FastifyRequest<{ Body: z.infer<typeof createServiceSchema> }>, reply: FastifyReply) {
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const service = await serviceService.create(tenantId, req.body);
     return reply.code(201).send(service);
@@ -41,8 +41,7 @@ export class ServiceController {
 
   async update(req: FastifyRequest<{ Params: { serviceId: string }; Body: z.infer<typeof updateServiceSchema> }>, reply: FastifyReply) {
     const { serviceId } = req.params;
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const service = await serviceService.update(serviceId, tenantId, req.body);
     return reply.send(service);
@@ -50,8 +49,7 @@ export class ServiceController {
 
   async delete(req: FastifyRequest<{ Params: { serviceId: string } }>, reply: FastifyReply) {
     const { serviceId } = req.params;
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const { softDeleted } = await serviceService.delete(serviceId, tenantId);
 
