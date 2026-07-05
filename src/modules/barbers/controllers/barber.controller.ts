@@ -4,6 +4,7 @@ import { createBarberSchema, updateBarberSchema, barberFilterSchema } from '../s
 import { z } from 'zod';
 import { AppError } from '../../../shared/errors/AppError';
 import { resolveOptionalTenantId } from '../../../shared/utils/resolve-tenant';
+import { requireTenantId } from '../../../shared/utils/require-tenant';
 
 export class BarberController {
   async list(req: FastifyRequest<{ Querystring: z.infer<typeof barberFilterSchema> & { tenantId?: string } }>, reply: FastifyReply) {
@@ -31,8 +32,7 @@ export class BarberController {
 
   async getStats(req: FastifyRequest<{ Params: { barberId: string }; Querystring: { startDate?: string; endDate?: string } }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const { startDate, endDate } = req.query;
     const result = await barberService.getStats(barberId, tenantId, startDate, endDate);
@@ -40,8 +40,7 @@ export class BarberController {
   }
 
   async create(req: FastifyRequest<{ Body: z.infer<typeof createBarberSchema> }>, reply: FastifyReply) {
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const result = await barberService.create(tenantId, req.body);
     return reply.code(201).send(result);
@@ -49,8 +48,7 @@ export class BarberController {
 
   async update(req: FastifyRequest<{ Params: { barberId: string }; Body: z.infer<typeof updateBarberSchema> }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const result = await barberService.update(barberId, tenantId, req.body);
     return reply.send(result);
@@ -58,8 +56,7 @@ export class BarberController {
 
   async delete(req: FastifyRequest<{ Params: { barberId: string } }>, reply: FastifyReply) {
     const { barberId } = req.params;
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) throw new AppError('Acesso não autorizado', 401);
+    const tenantId = requireTenantId(req);
 
     const { softDeleted } = await barberService.delete(barberId, tenantId);
 

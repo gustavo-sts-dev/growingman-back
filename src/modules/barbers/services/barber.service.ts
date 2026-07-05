@@ -16,7 +16,53 @@ import type {
  *   fisicamente. Por isso o delete faz soft-delete (is_active = false) quando há
  *   histórico, preservando relatórios e auditoria.
  */
+// Campos do BarberProfile necessários para montar o DTO público de barbeiro.
+// Nunca inclui password_hash nem outros campos sensíveis do User.
+const BARBER_PROFILE_SELECT = {
+  is_active: true,
+  default_commission_rate: true,
+  asaas_wallet_id: true,
+} as const;
+
 export class BarberService {
+  /**
+   * Mapeia um User(+barber_profile) para o DTO público de barbeiro.
+   * SEC: fonte única da forma da resposta — garante que password_hash e outros
+   * campos sensíveis do User NUNCA sejam serializados ao cliente.
+   */
+  private toBarberDto(
+    user: {
+      id: string;
+      name: string;
+      email: string | null;
+      phone: string;
+      barber_profile: {
+        is_active: boolean;
+        default_commission_rate: unknown;
+        asaas_wallet_id: string | null;
+      } | null;
+    },
+    globalRate: number,
+  ) {
+    return {
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      phone: user.phone,
+      isActive: user.barber_profile?.is_active ?? false,
+      commissionPercentage: user.barber_profile?.default_commission_rate ?? globalRate,
+      asaasWalletId: user.barber_profile?.asaas_wallet_id ?? null,
+    };
+  }
+
+  private async getGlobalRate(tenantId: string): Promise<number> {
+    const tenant = await prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { global_commission_rate: true },
+    });
+    return tenant ? Number(tenant.global_commission_rate) : 0;
+  }
+
   async getAll(tenantId: string, filters: BarberFilterInput = {} as BarberFilterInput) {
     const where: Prisma.UserWhereInput = {
       tenant_id: tenantId,
@@ -33,63 +79,47 @@ export class BarberService {
       where.name = { contains: filters.search, mode: 'insensitive' };
     }
 
-    const users = await prisma.user.findMany({
-      where,
-      include: {
-        barber_profile: true,
-      },
-      orderBy: [{ name: 'asc' }],
-      take: filters.limit,
-      skip: (filters.page - 1) * filters.limit,
-    });
+    // SEC: `select` explícito (não `include`) — a lista de barbeiros nunca deve
+    // trafegar password_hash. Busca os usuários e a global rate em paralelo.
+    const [users, globalRate] = await Promise.all([
+      prisma.user.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          barber_profile: { select: BARBER_PROFILE_SELECT },
+        },
+        orderBy: [{ name: 'asc' }],
+        take: filters.limit,
+        skip: (filters.page - 1) * filters.limit,
+      }),
+      this.getGlobalRate(tenantId),
+    ]);
 
-    // Fallback: se o barbeiro não tem comissão definida, usa a global do tenant.
-    const tenant = await prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { global_commission_rate: true },
-    });
-    const globalRate = tenant ? Number(tenant.global_commission_rate) : 0;
-
-    return users.map((u) => ({
-      id: u.id,
-      name: u.name,
-      email: u.email,
-      phone: u.phone,
-      isActive: u.barber_profile?.is_active ?? false,
-      commissionPercentage: u.barber_profile?.default_commission_rate ?? globalRate,
-      asaasWalletId: u.barber_profile?.asaas_wallet_id ?? null,
-    }));
+    return users.map((u) => this.toBarberDto(u, globalRate));
   }
 
   async getById(id: string, tenantId: string) {
-    const user = await prisma.user.findFirst({
-      where: {
-        id,
-        tenant_id: tenantId,
-        role: 'BARBER',
-      },
-      include: {
-        barber_profile: true,
-      },
-    });
+    // SEC: `select` explícito — nunca serializa password_hash.
+    const [user, globalRate] = await Promise.all([
+      prisma.user.findFirst({
+        where: { id, tenant_id: tenantId, role: 'BARBER' },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          barber_profile: { select: BARBER_PROFILE_SELECT },
+        },
+      }),
+      this.getGlobalRate(tenantId),
+    ]);
 
     if (!user) throw new AppError('Barbeiro não encontrado', 404);
 
-    const tenant = await prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { global_commission_rate: true },
-    });
-    const globalRate = tenant ? Number(tenant.global_commission_rate) : 0;
-
-    return {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      phone: user.phone,
-      isActive: user.barber_profile?.is_active ?? false,
-      commissionPercentage: user.barber_profile?.default_commission_rate ?? globalRate,
-      asaasWalletId: user.barber_profile?.asaas_wallet_id ?? null,
-    };
+    return this.toBarberDto(user, globalRate);
   }
 
   /**
@@ -115,9 +145,20 @@ export class BarberService {
       if (endDate) bookingWhere.booking.start_time.lte = new Date(`${endDate}T23:59:59.999Z`);
     }
 
+    // PERF: `select` estreito em vez de `include` do booking inteiro — só
+    // trafegam status (para a contagem) e as colunas de preço/comissão (para a
+    // receita). A agregação continua em memória DE PROPÓSITO: `estimatedCommission`
+    // é uma soma de produtos por-linha (price * rate/100), que os agregados do
+    // Prisma (_sum/_avg) não expressam; migrar isso para o banco exigiria SQL cru
+    // sem ganho real neste endpoint de baixa frequência (painel admin). Semântica
+    // idêntica à versão anterior — a contagem é POR ITEM.
     const items = await prisma.bookingItem.findMany({
       where: bookingWhere,
-      include: { booking: { select: { status: true } } },
+      select: {
+        price_charged: true,
+        commission_rate_applied: true,
+        booking: { select: { status: true } },
+      },
     });
 
     let totalBookings = 0;
@@ -174,7 +215,7 @@ export class BarberService {
       if (tenant) commissionRate = Number(tenant.global_commission_rate);
     }
 
-    return prisma.user.create({
+    const created = await prisma.user.create({
       data: {
         tenant_id: tenantId,
         role: 'BARBER',
@@ -191,10 +232,18 @@ export class BarberService {
           },
         },
       },
-      include: {
-        barber_profile: true,
+      // SEC: `select` allowlist — a resposta de create NUNCA devolve password_hash
+      // (o `include` anterior serializava o User inteiro, incluindo o hash).
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        barber_profile: { select: BARBER_PROFILE_SELECT },
       },
     });
+
+    return this.toBarberDto(created, commissionRate ?? 0);
   }
 
   async update(id: string, tenantId: string, data: UpdateBarberInput) {
@@ -230,7 +279,7 @@ export class BarberService {
     }
     if (data.asaasWalletId !== undefined) profileData.asaas_wallet_id = data.asaasWalletId;
 
-    return prisma.user.update({
+    const updated = await prisma.user.update({
       where: { id },
       data: {
         ...updateData,
@@ -240,16 +289,23 @@ export class BarberService {
               create: {
                 tenant_id: tenantId,
                 ...profileData,
-              } as any,
+              } as Prisma.BarberProfileCreateWithoutUserInput,
               update: profileData,
             },
           },
         }),
       },
-      include: {
-        barber_profile: true,
+      // SEC: `select` allowlist — a resposta de update NUNCA devolve password_hash.
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        barber_profile: { select: BARBER_PROFILE_SELECT },
       },
     });
+
+    return this.toBarberDto(updated, await this.getGlobalRate(tenantId));
   }
 
   /**
@@ -297,14 +353,12 @@ export class BarberService {
       return { softDeleted: true };
     }
 
-    // Sem histórico: pode deletar fisicamente.
-    await prisma.barberProfile.deleteMany({
-      where: { user_id: id },
-    });
-
-    await prisma.user.delete({
-      where: { id },
-    });
+    // Sem histórico: pode deletar fisicamente. Transação garante atomicidade —
+    // não fica um User órfão se o delete do profile falhar (ou vice-versa).
+    await prisma.$transaction([
+      prisma.barberProfile.deleteMany({ where: { user_id: id } }),
+      prisma.user.delete({ where: { id } }),
+    ]);
 
     return { softDeleted: false };
   }
