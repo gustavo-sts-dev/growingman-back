@@ -1,16 +1,8 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { z } from 'zod';
+import { prisma } from '../../../shared/plugins/prisma';
 import { tenantService } from '../services/tenant.service';
-
-// Validador Zod
-const onboardingSchema = z.object({
-  adminName: z.string().min(3),
-  adminEmail: z.string().email(),
-  adminCpfCnpj: z.string().min(11),
-  adminPassword: z.string().min(6),
-  tenantName: z.string().min(3),
-  tenantSlug: z.string().min(3).regex(/^[a-z0-9-]+$/, "O slug deve conter apenas letras minúsculas, números e hifens"),
-});
+import { requireTenantId } from '../../../shared/utils/require-tenant';
+import { onboardingSchema, updateMyTenantSchema } from '../schemas/tenant.schema';
 
 export class TenantController {
   onboarding = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -38,12 +30,8 @@ export class TenantController {
   };
 
   getMyTenant = async (req: FastifyRequest, reply: FastifyReply) => {
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) {
-      return reply.status(401).send({ message: 'Acesso não autorizado' });
-    }
-    
-    const { prisma } = await import('../../../shared/plugins/prisma');
+    const tenantId = requireTenantId(req);
+
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
       select: {
@@ -92,11 +80,11 @@ export class TenantController {
   }
 
   updateMyTenant = async (req: FastifyRequest, reply: FastifyReply) => {
-    const tenantId = (req.user as any)?.tenantId;
-    if (!tenantId) {
-      return reply.status(401).send({ message: 'Acesso não autorizado' });
-    }
-    const updated = await tenantService.updateMyTenant(tenantId, req.body as any);
+    const tenantId = requireTenantId(req);
+    // SEC: valida + filtra o body pela allowlist do schema (mass-assignment safe)
+    // antes de chegar ao service. Substitui o antigo `req.body as any` sem validação.
+    const data = updateMyTenantSchema.parse(req.body);
+    const updated = await tenantService.updateMyTenant(tenantId, data);
     return reply.send(updated);
   }
 }

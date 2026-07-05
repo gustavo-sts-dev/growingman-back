@@ -1,10 +1,36 @@
 import { prisma } from '../../../shared/plugins/prisma';
 import { asaasService } from '../../payments/services/asaas.service';
 import { AppError } from '../../../shared/errors/AppError';
+import { pickDefined } from '../../../shared/utils/pick-defined';
 import bcrypt from 'bcryptjs';
+import type { UpdateMyTenantInput, OnboardingInput } from '../schemas/tenant.schema';
+
+// SEC (mass-assignment): allowlist EXPLÍCITA dos campos que o dono pode atualizar
+// via PATCH /tenants/my. Qualquer chave fora destas listas é ignorada — o cliente
+// não consegue setar plan_tier, asaas_wallet_id, is_active, etc.
+//
+// Duas listas para PRESERVAR a semântica original:
+//  - TRUTHY_FIELDS: só aplicados se truthy (string vazia é IGNORADA — não deixa
+//    o dono "apagar" o nome/tema com "").
+//  - DEFINED_FIELDS: aplicados se !== undefined (string vazia/null É gravada —
+//    permite limpar logo_url, políticas, credenciais MP, etc.).
+const TENANT_TRUTHY_FIELDS = [
+  'name', 'slug',
+  'theme_bg', 'theme_card', 'theme_text', 'theme_title',
+  'theme_button_bg', 'theme_button_text', 'theme_accent', 'font_family',
+] as const;
+
+const TENANT_DEFINED_FIELDS = [
+  'logo_url', 'cancellation_policy_hours', 'global_commission_rate',
+  'privacy_policy_url', 'terms_of_service_url', 'site_preset', 'address',
+  'page_headline', 'page_subheadline', 'hero_layout', 'hero_image_url',
+  'show_stats', 'show_team', 'show_reviews',
+  'stat_clients', 'stat_rating', 'stat_experience',
+  'mp_access_token', 'mp_user_id',
+] as const;
 
 export class TenantService {
-  async onboardSaaS(data: any) {
+  async onboardSaaS(data: OnboardingInput) {
     const {
       adminName,
       adminEmail,
@@ -152,40 +178,7 @@ export class TenantService {
 
     return tenant;
   }
-  async updateMyTenant(tenantId: string, data: {
-    name?: string;
-    slug?: string;
-    theme_bg?: string;
-    theme_card?: string;
-    theme_text?: string;
-    theme_title?: string;
-    theme_button_bg?: string;
-    theme_button_text?: string;
-    theme_accent?: string;
-    font_family?: string;
-    logo_url?: string;
-    cancellation_policy_hours?: number;
-    global_commission_rate?: number;
-    privacy_policy_url?: string;
-    terms_of_service_url?: string;
-    site_preset?: string;
-    address?: string;
-    page_headline?: string;
-    page_subheadline?: string;
-    hero_layout?: string;
-    hero_image_url?: string;
-    show_stats?: boolean;
-    show_team?: boolean;
-    show_reviews?: boolean;
-    stat_clients?: string;
-    stat_rating?: string;
-    stat_experience?: string;
-    // Credenciais Mercado Pago do DONO da barbearia (ativa pagamento PIX do cliente).
-    // TODO(SEC-6-1): mp_access_token é um SEGREDO — deve ser CIFRADO em repouso
-    // (hoje é persistido em plaintext no banco). Nunca devolver o token cru em respostas.
-    mp_access_token?: string | null;
-    mp_user_id?: string | null;
-  }) {
+  async updateMyTenant(tenantId: string, data: UpdateMyTenantInput) {
     // Se está trocando o slug, verifica conflito
     if (data.slug) {
       const existing = await prisma.tenant.findFirst({
@@ -196,40 +189,20 @@ export class TenantService {
       }
     }
 
+    // Monta o `data` do update a partir das allowlists (mass-assignment safe).
+    const source = data as Record<string, unknown>;
+    const truthyPart: Record<string, unknown> = {};
+    for (const key of TENANT_TRUTHY_FIELDS) {
+      if (source[key]) truthyPart[key] = source[key];
+    }
+    const updateData = {
+      ...truthyPart,
+      ...pickDefined(source, TENANT_DEFINED_FIELDS as unknown as (keyof typeof source)[]),
+    };
+
     const updated = await prisma.tenant.update({
       where: { id: tenantId },
-      data: {
-        ...(data.name                     && { name: data.name }),
-        ...(data.slug                     && { slug: data.slug }),
-        ...(data.theme_bg                 && { theme_bg: data.theme_bg }),
-        ...(data.theme_card               && { theme_card: data.theme_card }),
-        ...(data.theme_text               && { theme_text: data.theme_text }),
-        ...(data.theme_title              && { theme_title: data.theme_title }),
-        ...(data.theme_button_bg          && { theme_button_bg: data.theme_button_bg }),
-        ...(data.theme_button_text        && { theme_button_text: data.theme_button_text }),
-        ...(data.theme_accent             && { theme_accent: data.theme_accent }),
-        ...(data.font_family              && { font_family: data.font_family }),
-        ...(data.logo_url   !== undefined && { logo_url: data.logo_url }),
-        ...(data.cancellation_policy_hours !== undefined && { cancellation_policy_hours: data.cancellation_policy_hours }),
-        ...(data.global_commission_rate !== undefined && { global_commission_rate: data.global_commission_rate }),
-        ...(data.privacy_policy_url !== undefined && { privacy_policy_url: data.privacy_policy_url }),
-        ...(data.terms_of_service_url !== undefined && { terms_of_service_url: data.terms_of_service_url }),
-        ...(data.site_preset !== undefined && { site_preset: data.site_preset }),
-        ...(data.address !== undefined && { address: data.address }),
-        ...(data.page_headline !== undefined && { page_headline: data.page_headline }),
-        ...(data.page_subheadline !== undefined && { page_subheadline: data.page_subheadline }),
-        ...(data.hero_layout !== undefined && { hero_layout: data.hero_layout }),
-        ...(data.hero_image_url !== undefined && { hero_image_url: data.hero_image_url }),
-        ...(data.show_stats !== undefined && { show_stats: data.show_stats }),
-        ...(data.show_team !== undefined && { show_team: data.show_team }),
-        ...(data.show_reviews !== undefined && { show_reviews: data.show_reviews }),
-        ...(data.stat_clients !== undefined && { stat_clients: data.stat_clients }),
-        ...(data.stat_rating !== undefined && { stat_rating: data.stat_rating }),
-        ...(data.stat_experience !== undefined && { stat_experience: data.stat_experience }),
-        // Mercado Pago (segredo do dono). Aceita string (conectar/trocar) ou null (desconectar).
-        ...(data.mp_access_token !== undefined && { mp_access_token: data.mp_access_token }),
-        ...(data.mp_user_id !== undefined && { mp_user_id: data.mp_user_id }),
-      },
+      data: updateData,
       select: {
         id: true, name: true, slug: true,
         theme_bg: true, theme_card: true, theme_text: true,
