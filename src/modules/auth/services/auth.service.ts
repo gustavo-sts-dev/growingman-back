@@ -1,5 +1,4 @@
 import { FastifyInstance } from "fastify";
-import { prisma } from "../../../shared/plugins/prisma";
 import { AppError } from "../../../shared/errors/AppError";
 import { z } from "zod";
 import { loginSchema } from "../schemas/auth.schema";
@@ -9,6 +8,7 @@ import bcrypt from "bcryptjs";
 import { connectRedis } from "../../../config/redis-client";
 import { whatsappService } from "../../../shared/services/whatsapp.service";
 import { emailService } from "../../../shared/services/email.service";
+import { IUserRepository, userRepository } from "../repositories/user.repository";
 import { changePasswordSchema, forgotPasswordSchema, resetPasswordSchema } from "../schemas/auth.schema";
 
 // TTL (segundos) do token de reset de senha guardado no Redis.
@@ -21,14 +21,17 @@ const REVOKED_KEY_PREFIX = "revoked:";
 const BCRYPT_SALT_ROUNDS = 10;
 
 export class AuthService {
-  constructor(private app: FastifyInstance) { }
+  // app: JWT (infra). userRepo: dados (DIP). Redis/bcrypt/mensageria são orquestrados
+  // pelo serviço — não são acesso a banco e ficam aqui de propósito.
+  constructor(
+    private app: FastifyInstance,
+    private userRepo: IUserRepository = userRepository,
+  ) { }
 
   async login(credentials: z.infer<typeof loginSchema>, userAgent: string, ipAddress: string) {
     const { email, password } = credentials;
 
-    const user = await prisma.user.findFirst({
-      where: { email }
-    });
+    const user = await this.userRepo.findByEmail(email);
 
     if (!user || !user.password_hash) {
       throw new AppError("E-mail ou senha inválidos", 401);
@@ -74,7 +77,7 @@ export class AuthService {
       }
     }
 
-    const user = await prisma.user.findUnique({ where: { id: decoded.id } });
+    const user = await this.userRepo.findById(decoded.id);
 
     if (!user) {
       throw new AppError("Sessão inválida", 401);
@@ -122,7 +125,7 @@ export class AuthService {
   }
 
   async checkAdminExists() {
-    const count = await prisma.user.count({ where: { role: "TENANT_ADMIN" } });
+    const count = await this.userRepo.countByRole("TENANT_ADMIN");
     return { exists: count > 0 };
   }
 
@@ -138,7 +141,7 @@ export class AuthService {
   ) {
     const { currentPassword, newPassword } = input;
 
-    const user = await prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.userRepo.findById(userId);
     if (!user || !user.password_hash) {
       throw new AppError("Usuário sem senha cadastrada", 400);
     }
@@ -149,10 +152,7 @@ export class AuthService {
     }
 
     const newHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
-    await prisma.user.update({
-      where: { id: userId },
-      data: { password_hash: newHash },
-    });
+    await this.userRepo.updatePasswordHash(userId, newHash);
 
     return { message: "Senha atualizada com sucesso" };
   }
@@ -169,7 +169,7 @@ export class AuthService {
       message: "Se o e-mail existir, enviamos as instruções de recuperação.",
     };
 
-    const user = await prisma.user.findFirst({ where: { email } });
+    const user = await this.userRepo.findByEmail(email);
 
     // E-mail não cadastrado (ou usuário sem e-mail): resposta genérica, sem vazar.
     if (!user || !user.email) {
@@ -228,7 +228,7 @@ export class AuthService {
       throw new AppError("Token inválido ou expirado.", 400);
     }
 
-    const user = await prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.userRepo.findById(userId);
     if (!user) {
       // Usuário sumiu entre o pedido e o reset: invalida o token e recusa.
       await redis.del(key).catch(() => undefined);
@@ -236,10 +236,7 @@ export class AuthService {
     }
 
     const newHash = await bcrypt.hash(newPassword, BCRYPT_SALT_ROUNDS);
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { password_hash: newHash },
-    });
+    await this.userRepo.updatePasswordHash(user.id, newHash);
 
     // Token de uso único: invalida após o uso.
     await redis.del(key).catch(() => undefined);
@@ -319,20 +316,10 @@ export class AuthService {
     const normalizedPhone = this.normalizePhone(phone);
 
     // Encontra o cliente pelo telefone no tenant, ou cria no primeiro acesso.
-    let user = await prisma.user.findFirst({
-      where: { tenant_id: tenantId, role: "CLIENT", phone: normalizedPhone },
-    });
+    let user = await this.userRepo.findClientByPhone(tenantId, normalizedPhone);
 
     if (!user) {
-      user = await prisma.user.create({
-        data: {
-          tenant_id: tenantId,
-          role: "CLIENT",
-          name: name?.trim() || "Cliente",
-          phone: normalizedPhone,
-          lgpd_consent_at: new Date(),
-        },
-      });
+      user = await this.userRepo.createClient(tenantId, name?.trim() || "Cliente", normalizedPhone);
     }
 
     const [accessToken, refreshToken] = await this.generateTokenPair(user);
