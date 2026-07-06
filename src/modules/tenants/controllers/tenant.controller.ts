@@ -1,5 +1,4 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { prisma } from '../../../shared/plugins/prisma';
 import { tenantService } from '../services/tenant.service';
 import { requireTenantId } from '../../../shared/utils/require-tenant';
 import { onboardingSchema, updateMyTenantSchema } from '../schemas/tenant.schema';
@@ -31,58 +30,11 @@ export class TenantController {
 
   getMyTenant = async (req: FastifyRequest, reply: FastifyReply) => {
     const tenantId = requireTenantId(req);
-
-    const tenant = await prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        is_active: true,
-        theme_bg: true,
-        theme_card: true,
-        theme_text: true,
-        theme_title: true,
-        theme_button_bg: true,
-        theme_button_text: true,
-        theme_accent: true,
-        font_family: true,
-        logo_url: true,
-        cancellation_policy_hours: true,
-        global_commission_rate: true,
-        privacy_policy_url: true,
-        terms_of_service_url: true,
-        site_preset: true,
-        address: true,
-        page_headline: true,
-        page_subheadline: true,
-        hero_layout: true,
-        hero_image_url: true,
-        show_stats: true,
-        show_team: true,
-        show_reviews: true,
-        stat_clients: true,
-        stat_rating: true,
-        stat_experience: true,
-        // Expediente / grade de horários (dashboard do dono edita esses campos).
-        opening_time: true,
-        closing_time: true,
-        lunch_start: true,
-        lunch_end: true,
-        slot_interval_minutes: true,
-        // Mercado Pago: selecionamos só para derivar `mp_connected`; NÃO expomos o token cru.
-        // TODO(SEC-6-1): cifrar o token em repouso e nunca devolver o valor em respostas.
-        mp_access_token: true,
-      }
-    });
-
+    const tenant = await tenantService.getMyTenant(tenantId);
     if (!tenant) {
       return reply.status(404).send({ message: 'Tenant não encontrado' });
     }
-
-    // Deriva estado "conectado" e remove o segredo do payload de resposta.
-    const { mp_access_token, ...safe } = tenant;
-    return reply.send({ ...safe, mp_connected: Boolean(mp_access_token) });
+    return reply.send(tenant);
   }
 
   updateMyTenant = async (req: FastifyRequest, reply: FastifyReply) => {

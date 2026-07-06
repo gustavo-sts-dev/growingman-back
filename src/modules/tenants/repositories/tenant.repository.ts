@@ -1,0 +1,109 @@
+import { Prisma } from '@prisma/client';
+import { prisma } from '../../../shared/plugins/prisma';
+
+// Select público (página do tenant) — sem campos sensíveis.
+const PUBLIC_TENANT_SELECT = {
+  id: true, name: true, slug: true,
+  theme_bg: true, theme_card: true, theme_text: true, theme_title: true,
+  theme_button_bg: true, theme_button_text: true, theme_accent: true,
+  font_family: true, logo_url: true, site_preset: true, address: true,
+  page_headline: true, page_subheadline: true, hero_layout: true, hero_image_url: true,
+  show_stats: true, show_team: true, show_reviews: true,
+  stat_clients: true, stat_rating: true, stat_experience: true,
+  opening_time: true, closing_time: true, lunch_start: true, lunch_end: true,
+  slot_interval_minutes: true,
+} as const;
+
+// Select do dashboard do dono. Inclui mp_access_token só para derivar mp_connected
+// (o serviço/controlador NUNCA devolve o token cru).
+const OWNER_TENANT_SELECT = {
+  ...PUBLIC_TENANT_SELECT,
+  is_active: true,
+  cancellation_policy_hours: true,
+  global_commission_rate: true,
+  privacy_policy_url: true, terms_of_service_url: true,
+  mp_access_token: true, mp_user_id: true,
+} as const;
+
+export type PublicTenant = Prisma.TenantGetPayload<{ select: typeof PUBLIC_TENANT_SELECT }>;
+export type OwnerTenant = Prisma.TenantGetPayload<{ select: typeof OWNER_TENANT_SELECT }>;
+
+export interface CreateTenantWithAdminParams {
+  tenantName: string;
+  tenantSlug: string;
+  asaasWalletId: string | null;
+  adminName: string;
+  adminEmail: string;
+  adminPhonePlaceholder: string;
+  adminPasswordHash: string;
+}
+
+/**
+ * ABSTRAÇÃO de acesso a dados de TENANTS (DIP). O onboarding cria tenant + admin
+ * atomicamente (createTenantWithAdmin encapsula o $transaction). O serviço mantém
+ * a orquestração externa (Asaas/PIX) e a allowlist de update.
+ */
+export interface ITenantRepository {
+  slugExists(slug: string): Promise<boolean>;
+  slugTakenByOther(slug: string, excludeTenantId: string): Promise<boolean>;
+  createTenantWithAdmin(params: CreateTenantWithAdminParams): Promise<{ tenantId: string; userId: string }>;
+  findPublicBySlug(slug: string): Promise<PublicTenant | null>;
+  findOwnerById(tenantId: string): Promise<OwnerTenant | null>;
+  update(tenantId: string, data: Prisma.TenantUpdateInput): Promise<OwnerTenant>;
+}
+
+export class PrismaTenantRepository implements ITenantRepository {
+  async slugExists(slug: string): Promise<boolean> {
+    return (await prisma.tenant.findUnique({ where: { slug }, select: { id: true } })) !== null;
+  }
+
+  async slugTakenByOther(slug: string, excludeTenantId: string): Promise<boolean> {
+    return (
+      (await prisma.tenant.findFirst({
+        where: { slug, NOT: { id: excludeTenantId } },
+        select: { id: true },
+      })) !== null
+    );
+  }
+
+  async createTenantWithAdmin(params: CreateTenantWithAdminParams) {
+    return prisma.$transaction(async (tx) => {
+      const tenant = await tx.tenant.create({
+        data: {
+          name: params.tenantName,
+          slug: params.tenantSlug,
+          asaas_wallet_id: params.asaasWalletId,
+          plan_tier: 'PRO',
+        },
+      });
+
+      const user = await tx.user.create({
+        data: {
+          tenant_id: tenant.id,
+          role: 'TENANT_ADMIN',
+          name: params.adminName,
+          email: params.adminEmail,
+          phone: params.adminPhonePlaceholder,
+          password_hash: params.adminPasswordHash,
+          lgpd_consent_at: new Date(),
+        },
+      });
+
+      return { tenantId: tenant.id, userId: user.id };
+    });
+  }
+
+  async findPublicBySlug(slug: string): Promise<PublicTenant | null> {
+    return prisma.tenant.findUnique({ where: { slug, is_active: true }, select: PUBLIC_TENANT_SELECT });
+  }
+
+  async findOwnerById(tenantId: string): Promise<OwnerTenant | null> {
+    return prisma.tenant.findUnique({ where: { id: tenantId }, select: OWNER_TENANT_SELECT });
+  }
+
+  async update(tenantId: string, data: Prisma.TenantUpdateInput): Promise<OwnerTenant> {
+    return prisma.tenant.update({ where: { id: tenantId }, data, select: OWNER_TENANT_SELECT });
+  }
+}
+
+export const tenantRepository = new PrismaTenantRepository();
