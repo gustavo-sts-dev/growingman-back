@@ -1,9 +1,20 @@
+import { BlockedSlot } from '@prisma/client';
 import { prisma } from '../../../shared/plugins/prisma';
-import { AppError } from '../../../shared/errors/AppError';
 import { getBrazilianYMD, getBrazilianDayOfWeek } from '../../../shared/utils/timezone';
 
+export interface CreateBlockedSlotData {
+  tenantId: string;
+  barberId: string;
+  date?: string;
+  startTime: string;
+  endTime: string;
+  isRecurring?: boolean;
+  recurringDays?: number[];
+  reason?: string;
+}
+
 export class BlockedSlotRepository {
-  async create(data: any) {
+  async create(data: CreateBlockedSlotData): Promise<BlockedSlot> {
     return await prisma.blockedSlot.create({
       data: {
         tenant_id: data.tenantId,
