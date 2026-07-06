@@ -1,6 +1,11 @@
-import { Prisma } from '@prisma/client';
-import { prisma } from '../../../shared/plugins/prisma';
+import { CatalogItem, Prisma } from '@prisma/client';
 import { AppError } from '../../../shared/errors/AppError';
+import {
+  IServiceRepository,
+  serviceRepository,
+  ServiceListFilters,
+  UpdateServiceData,
+} from '../repositories/service.repository';
 import type {
   CreateServiceInput,
   UpdateServiceInput,
@@ -8,126 +13,97 @@ import type {
 } from '../schemas/service.schema';
 
 /**
- * Regras de negócio do catálogo de SERVIÇOS.
+ * Regra de negócio do catálogo de SERVIÇOS.
  *
- * Importante (integridade financeira / LGPD):
- * - Um serviço com histórico de vendas (booking_items) NÃO pode ser deletado
- *   fisicamente (o schema usa onDelete: Restrict). Por isso o delete faz
- *   soft-delete (is_active = false) quando há histórico, preservando relatórios.
+ * Responsabilidade ÚNICA (SRP): decisões de negócio — unicidade de nome, escolha
+ * entre soft/hard delete, tradução do DTO da API para o formato de domínio. NÃO
+ * conhece o Prisma: fala apenas com `IServiceRepository` (DIP), o que torna esta
+ * classe testável com um repositório em memória, sem banco.
+ *
+ * Integridade financeira / LGPD: um serviço com histórico de vendas (booking_items)
+ * NÃO é deletado fisicamente — vira soft-delete (is_active = false), preservando
+ * relatórios e auditoria.
  */
 export class ServiceService {
-  async getAll(tenantId: string, filters: ServiceFilterInput = {}) {
-    const where: Prisma.CatalogItemWhereInput = {
-      tenant_id: tenantId,
-      type: 'SERVICE',
+  // Injeção por construtor: em produção usa o repo Prisma (default); em teste,
+  // um fake que implementa a mesma interface.
+  constructor(private readonly repo: IServiceRepository = serviceRepository) {}
+
+  async getAll(tenantId: string, filters: ServiceFilterInput = {}): Promise<CatalogItem[]> {
+    const normalized: ServiceListFilters = {
+      isActive: filters.isActive,
+      category: filters.category ? filters.category.toUpperCase() : undefined,
+      name: filters.name,
     };
-
-    if (filters.isActive !== undefined) {
-      where.is_active = filters.isActive;
-    }
-
-    if (filters.category) {
-      where.category = filters.category.toUpperCase();
-    }
-
-    if (filters.name) {
-      where.name = { contains: filters.name, mode: 'insensitive' };
-    }
-
-    return prisma.catalogItem.findMany({
-      where,
-      orderBy: [{ is_active: 'desc' }, { name: 'asc' }],
-    });
+    return this.repo.findMany(tenantId, normalized);
   }
 
-  async getById(id: string, tenantId: string) {
-    const service = await prisma.catalogItem.findFirst({
-      where: { id, tenant_id: tenantId, type: 'SERVICE' },
-    });
-
+  async getById(id: string, tenantId: string): Promise<CatalogItem> {
+    const service = await this.repo.findById(id, tenantId);
     if (!service) throw new AppError('Serviço não encontrado', 404);
     return service;
   }
 
-  async create(tenantId: string, data: CreateServiceInput) {
+  async create(tenantId: string, data: CreateServiceInput): Promise<CatalogItem> {
     await this.assertNameAvailable(tenantId, data.name);
 
-    return prisma.catalogItem.create({
-      data: {
-        tenant_id: tenantId,
-        type: 'SERVICE',
-        name: data.name,
-        description: data.description ?? null,
-        base_price: new Prisma.Decimal(data.price),
-        duration_minutes: data.duration,
-        category: (data.category ?? 'outros').toUpperCase(),
-        fidelity_points_earned: data.fidelityPoints ?? 0,
-        is_active: data.isActive ?? true,
-      },
+    return this.repo.create({
+      tenantId,
+      name: data.name,
+      description: data.description ?? null,
+      price: new Prisma.Decimal(data.price),
+      durationMinutes: data.duration,
+      category: (data.category ?? 'outros').toUpperCase(),
+      fidelityPoints: data.fidelityPoints ?? 0,
+      isActive: data.isActive ?? true,
     });
   }
 
-  async update(id: string, tenantId: string, data: UpdateServiceInput) {
-    await this.getById(id, tenantId); // garante existência + tenant scope
+  async update(id: string, tenantId: string, data: UpdateServiceInput): Promise<CatalogItem> {
+    await this.getById(id, tenantId); // garante existência + escopo de tenant
 
     if (data.name) {
       await this.assertNameAvailable(tenantId, data.name, id);
     }
 
-    const updateData: Prisma.CatalogItemUpdateInput = {};
-    if (data.name !== undefined) updateData.name = data.name;
-    if (data.description !== undefined) updateData.description = data.description;
-    if (data.price !== undefined) updateData.base_price = new Prisma.Decimal(data.price);
-    if (data.duration !== undefined) updateData.duration_minutes = data.duration;
-    if (data.category !== undefined) updateData.category = data.category.toUpperCase();
-    if (data.fidelityPoints !== undefined) updateData.fidelity_points_earned = data.fidelityPoints;
-    if (data.isActive !== undefined) updateData.is_active = data.isActive;
+    const patch: UpdateServiceData = {};
+    if (data.name !== undefined) patch.name = data.name;
+    if (data.description !== undefined) patch.description = data.description;
+    if (data.price !== undefined) patch.price = new Prisma.Decimal(data.price);
+    if (data.duration !== undefined) patch.durationMinutes = data.duration;
+    if (data.category !== undefined) patch.category = data.category.toUpperCase();
+    if (data.fidelityPoints !== undefined) patch.fidelityPoints = data.fidelityPoints;
+    if (data.isActive !== undefined) patch.isActive = data.isActive;
 
-    return prisma.catalogItem.update({
-      where: { id },
-      data: updateData,
-    });
+    return this.repo.update(id, patch);
   }
 
   /**
-   * Remove um serviço. Se ele já foi usado em algum agendamento, faz soft-delete
-   * (desativa) para não quebrar relatórios financeiros/auditoria.
-   * Retorna a estratégia aplicada para o controller decidir o status HTTP.
+   * Remove um serviço. Se já foi usado em algum agendamento, faz soft-delete
+   * (desativa) em vez de apagar, preservando relatórios. Retorna a estratégia
+   * aplicada para o controller escolher o status HTTP.
    */
   async delete(id: string, tenantId: string): Promise<{ softDeleted: boolean }> {
     await this.getById(id, tenantId);
 
-    const usageCount = await prisma.bookingItem.count({
-      where: { catalog_item_id: id, tenant_id: tenantId },
-    });
-
+    const usageCount = await this.repo.countUsage(id, tenantId);
     if (usageCount > 0) {
-      await prisma.catalogItem.update({
-        where: { id },
-        data: { is_active: false },
-      });
+      await this.repo.softDelete(id);
       return { softDeleted: true };
     }
 
-    await prisma.catalogItem.delete({ where: { id } });
+    await this.repo.hardDelete(id);
     return { softDeleted: false };
   }
 
-  private async assertNameAvailable(tenantId: string, name: string, excludeId?: string) {
-    const existing = await prisma.catalogItem.findFirst({
-      where: {
-        name,
-        tenant_id: tenantId,
-        type: 'SERVICE',
-        ...(excludeId ? { id: { not: excludeId } } : {}),
-      },
-      select: { id: true },
-    });
-
+  /** Garante que não há outro serviço com o mesmo nome no tenant (409 se houver). */
+  private async assertNameAvailable(tenantId: string, name: string, excludeId?: string): Promise<void> {
+    const existing = await this.repo.findByName(tenantId, name, excludeId);
     if (existing) {
       throw new AppError('Já existe um serviço com este nome', 409);
     }
   }
 }
 
+/** Instância padrão (produção) — usada pelo controller/rotas sem mudança. */
 export const serviceService = new ServiceService();
