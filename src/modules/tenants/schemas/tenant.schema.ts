@@ -5,6 +5,22 @@ const hhmm = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário deve estar no formato HH:mm (24h).');
 
+// Numérico "amigável a formulário": o frontend envia números como string (ex.: "50")
+// e um campo em branco como "" — que NÃO deve virar 0. Trata ""/null como ausente
+// (undefined) e coage o resto para número. Recebe o schema numérico interno já com
+// as constraints (.int()/.min()/.max()) para preservar as validações.
+const formNumber = (inner: z.ZodNumber) =>
+  z.preprocess((v) => {
+    if (v === '' || v === null || v === undefined) return undefined;
+    if (typeof v === 'string') {
+      const n = Number(v);
+      return Number.isNaN(n) ? v : n; // string não-numérica passa adiante → erro claro
+    }
+    return v;
+    // inner.optional(): ""/null/ausente viram undefined e são aceitos (PATCH parcial);
+    // um número inválido (fora do min/max ou NaN-string) ainda falha na validação.
+  }, inner.optional());
+
 // ── Onboarding SaaS (criação de tenant + admin) ──────────────────────────────
 export const onboardingSchema = z.object({
   adminName: z.string().min(3),
@@ -38,8 +54,9 @@ export const updateMyTenantSchema = z.object({
   theme_accent: z.string().optional(),
   font_family: z.string().optional(),
   logo_url: z.string().nullable().optional(),
-  cancellation_policy_hours: z.number().int().min(0).optional(),
-  global_commission_rate: z.number().min(0).max(100).optional(),
+  // formNumber: o frontend envia esses numéricos como string ("50") e vazio como "".
+  cancellation_policy_hours: formNumber(z.number().int().min(0)).optional(),
+  global_commission_rate: formNumber(z.number().min(0).max(100)).optional(),
   privacy_policy_url: z.string().nullable().optional(),
   terms_of_service_url: z.string().nullable().optional(),
   site_preset: z.string().nullable().optional(),
@@ -65,7 +82,7 @@ export const updateMyTenantSchema = z.object({
   closing_time: hhmm.optional(),
   lunch_start: hhmm.nullable().optional(),
   lunch_end: hhmm.nullable().optional(),
-  slot_interval_minutes: z.number().int().min(5).max(240).optional(),
+  slot_interval_minutes: formNumber(z.number().int().min(5).max(240)).optional(),
 })
   // Coerência do expediente: fechamento depois da abertura; almoço dentro do dia.
   .refine(
