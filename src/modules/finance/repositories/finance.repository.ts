@@ -1,0 +1,210 @@
+import { CashRegister, Prisma, Transaction } from '@prisma/client';
+import { prisma } from '../../../shared/plugins/prisma';
+
+export interface OpenRegisterData {
+  tenantId: string;
+  openingBalance: number;
+  notes?: string;
+}
+
+export interface CloseRegisterData {
+  closingBalance: number;
+  notes: string | null;
+}
+
+export interface CreateTransactionData {
+  tenantId: string;
+  type: string;
+  amount: Prisma.Decimal;
+  paymentMethod: string;
+  description: string | null;
+  cashRegisterId?: string;
+  barberProfileId?: string | null;
+}
+
+/** Transação reduzida às colunas usadas no cálculo de saldo do caixa. */
+export interface RegisterTransaction {
+  type: string;
+  amount: number;
+}
+
+export interface TransactionByType {
+  type: string;
+  sum: number;
+}
+
+/** Dados de um barbeiro para o cálculo de saldo de comissões. */
+export interface BarberBalanceRow {
+  id: string;
+  name: string;
+  advances: number;
+  commissionsPaid: number;
+}
+
+/**
+ * ABSTRAÇÃO de acesso a dados FINANCEIROS (DIP). Inclui a atomicidade do
+ * pagamento de comissão (transação + baixa do ledger) via
+ * `createCommissionPayment`. Agregações (groupBy/_sum) vivem aqui; a matemática
+ * de saldo e as regras vivem no serviço.
+ */
+export interface IFinanceRepository {
+  findOpenRegister(tenantId: string): Promise<CashRegister | null>;
+  findRegisterTransactions(registerId: string): Promise<RegisterTransaction[]>;
+  openRegister(data: OpenRegisterData): Promise<CashRegister>;
+  closeRegister(registerId: string, data: CloseRegisterData): Promise<CashRegister>;
+
+  barberExists(barberProfileId: string, tenantId: string): Promise<boolean>;
+  createTransaction(data: CreateTransactionData): Promise<Transaction>;
+  /** Cria a transação de comissão E baixa o ledger UNPAID → PAID, atomicamente. */
+  createCommissionPayment(data: CreateTransactionData): Promise<Transaction>;
+
+  findRecentTransactions(tenantId: string, limit: number): Promise<unknown[]>;
+
+  sumTransactionsByTypeSince(tenantId: string, since: Date): Promise<TransactionByType[]>;
+  sumPendingCommissions(tenantId: string): Promise<number>;
+
+  findBarberBalanceRows(tenantId: string): Promise<BarberBalanceRow[]>;
+  /** Comissões UNPAID somadas por barbeiro (barber_profile_id → total). */
+  sumAccruedCommissionsByBarber(tenantId: string): Promise<Map<string, number>>;
+}
+
+export class PrismaFinanceRepository implements IFinanceRepository {
+  async findOpenRegister(tenantId: string): Promise<CashRegister | null> {
+    return prisma.cashRegister.findFirst({
+      where: { tenant_id: tenantId, status: 'OPEN' },
+      orderBy: { opened_at: 'desc' },
+    });
+  }
+
+  async findRegisterTransactions(registerId: string): Promise<RegisterTransaction[]> {
+    const rows = await prisma.transaction.findMany({
+      where: { cash_register_id: registerId },
+      select: { type: true, amount: true },
+    });
+    return rows.map((r) => ({ type: r.type, amount: Number(r.amount) }));
+  }
+
+  async openRegister(data: OpenRegisterData): Promise<CashRegister> {
+    return prisma.cashRegister.create({
+      data: {
+        tenant_id: data.tenantId,
+        opening_balance: data.openingBalance,
+        status: 'OPEN',
+        notes: data.notes,
+      },
+    });
+  }
+
+  async closeRegister(registerId: string, data: CloseRegisterData): Promise<CashRegister> {
+    return prisma.cashRegister.update({
+      where: { id: registerId },
+      data: {
+        status: 'CLOSED',
+        closed_at: new Date(),
+        closing_balance: data.closingBalance,
+        notes: data.notes,
+      },
+    });
+  }
+
+  async barberExists(barberProfileId: string, tenantId: string): Promise<boolean> {
+    const barber = await prisma.barberProfile.findFirst({
+      where: { id: barberProfileId, tenant_id: tenantId },
+      select: { id: true },
+    });
+    return barber !== null;
+  }
+
+  private buildTransactionData(data: CreateTransactionData): Prisma.TransactionCreateInput {
+    return {
+      tenant: { connect: { id: data.tenantId } },
+      type: data.type as never,
+      amount: data.amount,
+      payment_method: data.paymentMethod as never,
+      description: data.description,
+      ...(data.cashRegisterId ? { cash_register: { connect: { id: data.cashRegisterId } } } : {}),
+      ...(data.barberProfileId ? { barber_profile: { connect: { id: data.barberProfileId } } } : {}),
+    };
+  }
+
+  async createTransaction(data: CreateTransactionData): Promise<Transaction> {
+    return prisma.transaction.create({ data: this.buildTransactionData(data) });
+  }
+
+  async createCommissionPayment(data: CreateTransactionData): Promise<Transaction> {
+    return prisma.$transaction(async (tx) => {
+      const created = await tx.transaction.create({ data: this.buildTransactionData(data) });
+      await tx.commissionLedger.updateMany({
+        where: {
+          tenant_id: data.tenantId,
+          barber_profile_id: data.barberProfileId!,
+          status: 'UNPAID',
+        },
+        data: { status: 'PAID_OUT_MANUAL' },
+      });
+      return created;
+    });
+  }
+
+  async findRecentTransactions(tenantId: string, limit: number): Promise<unknown[]> {
+    return prisma.transaction.findMany({
+      where: { tenant_id: tenantId },
+      orderBy: { created_at: 'desc' },
+      take: limit,
+      include: { barber_profile: { include: { user: { select: { name: true } } } } },
+    });
+  }
+
+  async sumTransactionsByTypeSince(tenantId: string, since: Date): Promise<TransactionByType[]> {
+    const rows = await prisma.transaction.groupBy({
+      by: ['type'],
+      where: { tenant_id: tenantId, created_at: { gte: since } },
+      _sum: { amount: true },
+    });
+    return rows.map((r) => ({ type: r.type, sum: Number(r._sum.amount ?? 0) }));
+  }
+
+  async sumPendingCommissions(tenantId: string): Promise<number> {
+    const agg = await prisma.commissionLedger.aggregate({
+      where: { tenant_id: tenantId, status: 'UNPAID' },
+      _sum: { amount_due: true },
+    });
+    return Number(agg._sum.amount_due ?? 0);
+  }
+
+  async findBarberBalanceRows(tenantId: string): Promise<BarberBalanceRow[]> {
+    const profiles = await prisma.barberProfile.findMany({
+      where: { tenant_id: tenantId },
+      include: {
+        user: { select: { name: true } },
+        transactions: {
+          where: { type: { in: ['ADVANCE', 'COMMISSION_PAYMENT'] } },
+          select: { type: true, amount: true },
+        },
+      },
+    });
+
+    return profiles.map((p) => {
+      const advances = p.transactions
+        .filter((t) => t.type === 'ADVANCE')
+        .reduce((sum, t) => sum + Number(t.amount), 0);
+      const commissionsPaid = p.transactions
+        .filter((t) => t.type === 'COMMISSION_PAYMENT')
+        .reduce((sum, t) => sum + Number(t.amount), 0);
+      return { id: p.id, name: p.user.name, advances, commissionsPaid };
+    });
+  }
+
+  async sumAccruedCommissionsByBarber(tenantId: string): Promise<Map<string, number>> {
+    const rows = await prisma.commissionLedger.groupBy({
+      by: ['barber_profile_id'],
+      where: { tenant_id: tenantId, status: 'UNPAID' },
+      _sum: { amount_due: true },
+    });
+    const map = new Map<string, number>();
+    for (const r of rows) map.set(r.barber_profile_id, Number(r._sum.amount_due ?? 0));
+    return map;
+  }
+}
+
+export const financeRepository = new PrismaFinanceRepository();
