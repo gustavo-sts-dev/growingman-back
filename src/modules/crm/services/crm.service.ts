@@ -1,78 +1,29 @@
-import { prisma } from '../../../shared/plugins/prisma';
+import { ICrmRepository, crmRepository, CrmClientRow } from '../repositories/crm.repository';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
+const MS_PER_DAY = 1000 * 60 * 60 * 24;
 
 export interface ListClientsParams {
   page?: number;
   limit?: number;
 }
 
+/**
+ * Regra de negócio de CRM. SRP: política de paginação (clamp de page/limit),
+ * cálculo de "dias ausente" e montagem do DTO. Depende de `ICrmRepository` (DIP).
+ */
 export class CrmService {
-  /**
-   * Lista os clientes do tenant com informações de CRM, PAGINADO.
-   * Antes retornava TODOS os clientes do tenant — em bases grandes isso
-   * transferia milhares de registros (cada um com uma subquery de último
-   * agendamento) numa só resposta. Agora pagina no banco.
-   */
+  constructor(private readonly repo: ICrmRepository = crmRepository) {}
+
   async listClients(tenantId: string, params: ListClientsParams = {}) {
     const page = params.page && params.page > 0 ? Math.floor(params.page) : 1;
     const rawLimit = params.limit && params.limit > 0 ? Math.floor(params.limit) : DEFAULT_PAGE_SIZE;
     const limit = Math.min(rawLimit, MAX_PAGE_SIZE);
 
-    const where = { tenant_id: tenantId, role: 'CLIENT' as const };
+    const { rows, total } = await this.repo.listClients(tenantId, (page - 1) * limit, limit);
 
-    const [rows, total] = await Promise.all([
-      prisma.user.findMany({
-        where,
-        select: {
-          id: true,
-          name: true,
-          phone: true,
-          email: true,
-          fidelity_points: true,
-          no_show_count: true,
-          created_at: true,
-          // Último agendamento COMPLETED → data da última visita.
-          bookings: {
-            where: { status: 'COMPLETED' },
-            orderBy: { start_time: 'desc' },
-            take: 1,
-            select: { start_time: true },
-          },
-        },
-        orderBy: { created_at: 'desc' },
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      prisma.user.count({ where }),
-    ]);
-
-    const clients = rows.map(client => {
-      const lastVisit = client.bookings[0]?.start_time || null;
-      
-      // Calcula dias ausente
-      let daysAbsent = null;
-      if (lastVisit) {
-        const diffTime = Math.abs(new Date().getTime() - lastVisit.getTime());
-        daysAbsent = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      } else {
-        // Se nunca teve COMPLETED, usa a data de criação ou null
-        const diffTime = Math.abs(new Date().getTime() - client.created_at.getTime());
-        daysAbsent = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-      }
-
-      return {
-        id: client.id,
-        name: client.name,
-        phone: client.phone,
-        email: client.email,
-        points: client.fidelity_points,
-        no_shows: client.no_show_count,
-        last_visit: lastVisit,
-        days_absent: daysAbsent
-      };
-    });
+    const clients = rows.map((c) => this.toClientDto(c));
 
     return {
       clients,
@@ -82,6 +33,25 @@ export class CrmService {
         total,
         totalPages: Math.max(Math.ceil(total / limit), 1),
       },
+    };
+  }
+
+  /** Monta o DTO do cliente com a métrica de "dias ausente". */
+  private toClientDto(client: CrmClientRow) {
+    // Referência para "dias ausente": última visita concluída, ou (se nunca houve)
+    // a data de cadastro. Ambos medidos até agora.
+    const reference = client.lastVisit ?? client.created_at;
+    const daysAbsent = Math.ceil(Math.abs(Date.now() - reference.getTime()) / MS_PER_DAY);
+
+    return {
+      id: client.id,
+      name: client.name,
+      phone: client.phone,
+      email: client.email,
+      points: client.fidelity_points,
+      no_shows: client.no_show_count,
+      last_visit: client.lastVisit,
+      days_absent: daysAbsent,
     };
   }
 }
