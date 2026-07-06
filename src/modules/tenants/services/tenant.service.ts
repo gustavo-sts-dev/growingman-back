@@ -27,6 +27,8 @@ const TENANT_DEFINED_FIELDS = [
   'show_stats', 'show_team', 'show_reviews',
   'stat_clients', 'stat_rating', 'stat_experience',
   'mp_access_token', 'mp_user_id',
+  // Expediente (lunch_start/end aceitam null → semântica de "definido").
+  'opening_time', 'closing_time', 'lunch_start', 'lunch_end', 'slot_interval_minutes',
 ] as const;
 
 export class TenantService {
@@ -169,6 +171,12 @@ export class TenantService {
         stat_clients: true,
         stat_rating: true,
         stat_experience: true,
+        // Expediente exibido na página pública (ex.: "Aberto 08:00–18:00").
+        opening_time: true,
+        closing_time: true,
+        lunch_start: true,
+        lunch_end: true,
+        slot_interval_minutes: true,
       }
     });
 
@@ -215,6 +223,9 @@ export class TenantService {
         address: true, page_headline: true, page_subheadline: true,
         hero_layout: true, show_stats: true, show_team: true, show_reviews: true,
         stat_clients: true, stat_rating: true, stat_experience: true,
+        // Expediente / grade de horários.
+        opening_time: true, closing_time: true, lunch_start: true, lunch_end: true,
+        slot_interval_minutes: true,
         // SEGURANÇA: NÃO devolvemos `mp_access_token` cru. Selecionamos apenas para
         // derivar o booleano `mp_connected` abaixo e o removemos do payload de resposta.
         // TODO(SEC-6-1): cifrar o token em repouso; enquanto isso, jamais expor o valor.

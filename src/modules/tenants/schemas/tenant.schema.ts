@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+// Horário no formato 'HH:mm' (00:00–23:59). Reutilizado no expediente do tenant.
+const hhmm = z
+  .string()
+  .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Horário deve estar no formato HH:mm (24h).');
+
 // ── Onboarding SaaS (criação de tenant + admin) ──────────────────────────────
 export const onboardingSchema = z.object({
   adminName: z.string().min(3),
@@ -53,7 +58,24 @@ export const updateMyTenantSchema = z.object({
   // TODO(SEC-6-1): mp_access_token é SEGREDO — cifrar em repouso; nunca devolver cru.
   mp_access_token: z.string().nullable().optional(),
   mp_user_id: z.string().nullable().optional(),
-});
+
+  // Expediente / grade de horários. Horários em 'HH:mm' (24h). Almoço aceita null
+  // (sem pausa). O intervalo é em minutos (5..240).
+  opening_time: hhmm.optional(),
+  closing_time: hhmm.optional(),
+  lunch_start: hhmm.nullable().optional(),
+  lunch_end: hhmm.nullable().optional(),
+  slot_interval_minutes: z.number().int().min(5).max(240).optional(),
+})
+  // Coerência do expediente: fechamento depois da abertura; almoço dentro do dia.
+  .refine(
+    (d) => !(d.opening_time && d.closing_time) || d.opening_time < d.closing_time,
+    { message: 'O horário de fechamento deve ser depois do de abertura.', path: ['closing_time'] },
+  )
+  .refine(
+    (d) => !(d.lunch_start && d.lunch_end) || d.lunch_start < d.lunch_end,
+    { message: 'O fim do almoço deve ser depois do início.', path: ['lunch_end'] },
+  );
 
 export type OnboardingInput = z.infer<typeof onboardingSchema>;
 export type UpdateMyTenantInput = z.infer<typeof updateMyTenantSchema>;

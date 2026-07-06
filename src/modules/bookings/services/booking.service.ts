@@ -11,6 +11,7 @@ import {
   getBrazilianTimeParts,
   parseBrazilianDateTime,
 } from '../../../shared/utils/timezone';
+import type { BusinessHours } from '../utils/availability-grid';
 
 // V1-S6 / LAN-B5: fonte ÚNICA da noção de "ocupado" na agenda de um barbeiro num dia.
 // Um intervalo ocupado é expresso em MINUTOS DO DIA no fuso da barbearia
@@ -161,6 +162,28 @@ export class BookingService {
       include: { barber_profile: true },
     });
     return barber?.barber_profile?.id ?? null;
+  }
+
+  // Expediente do tenant DONO de um barbeiro (para a grade de availability).
+  // A rota /availability é pública e não carrega tenantId; derivamos o tenant a
+  // partir do próprio barbeiro (User.tenant_id → Tenant). Retorna null se o
+  // barbeiro/tenant não existir (o chamador cai na grade vazia).
+  async getBusinessHoursByBarber(barberUserId: string): Promise<BusinessHours | null> {
+    const barber = await prisma.user.findFirst({
+      where: { id: barberUserId, role: 'BARBER' },
+      select: {
+        tenant: {
+          select: {
+            opening_time: true,
+            closing_time: true,
+            lunch_start: true,
+            lunch_end: true,
+            slot_interval_minutes: true,
+          },
+        },
+      },
+    });
+    return barber?.tenant ?? null;
   }
 
   // V1-S6 / LAN-B5: intervalos OCUPADOS (bookings + bloqueios) de um barbeiro num dia,

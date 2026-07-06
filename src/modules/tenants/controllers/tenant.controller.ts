@@ -64,6 +64,12 @@ export class TenantController {
         stat_clients: true,
         stat_rating: true,
         stat_experience: true,
+        // Expediente / grade de horários (dashboard do dono edita esses campos).
+        opening_time: true,
+        closing_time: true,
+        lunch_start: true,
+        lunch_end: true,
+        slot_interval_minutes: true,
         // Mercado Pago: selecionamos só para derivar `mp_connected`; NÃO expomos o token cru.
         // TODO(SEC-6-1): cifrar o token em repouso e nunca devolver o valor em respostas.
         mp_access_token: true,

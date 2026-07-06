@@ -13,16 +13,21 @@ import {
   getBrazilianTimeParts,
   getBrazilianYMD,
 } from "../../../shared/utils/timezone";
+import {
+  generateDaySlots,
+  type BusinessHours,
+} from "../utils/availability-grid";
 
-// LAN-B5: grade fixa de slots de 30min, 08:00–17:30 (pausa de almoço 12:00–13:00).
-// Fonte única do availability. TODO(expediente-por-tenant): derivar do tenant
-// (horário de abertura/fechamento + intervalos) quando o schema suportar; hoje
-// fixo. A filtragem de disponibilidade NÃO é hardcoded — usa getBusyIntervals.
-const DEFAULT_AVAILABILITY_SLOTS = [
-  '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30',
-  '13:00', '13:30', '14:00', '14:30', '15:00', '15:30', '16:00', '16:30',
-  '17:00', '17:30',
-] as const;
+// Expediente-padrão (fallback) — reproduz a grade histórica: 08:00–18:00, almoço
+// 12:00–13:00, slots de 30min. Usado só se o tenant do barbeiro não for resolvido
+// (rota pública). Espelha os defaults do schema Prisma (Tenant.opening_time etc.).
+const DEFAULT_BUSINESS_HOURS: BusinessHours = {
+  opening_time: '08:00',
+  closing_time: '18:00',
+  lunch_start: '12:00',
+  lunch_end: '13:00',
+  slot_interval_minutes: 30,
+};
 
 export class BookingController {
   create = async (req: FastifyRequest<{ Body: z.infer<typeof createBookingSchema> & { tenantId?: string } }>, reply: FastifyReply) => {
@@ -105,19 +110,25 @@ export class BookingController {
     const { barberId, date, serviceId } = req.query;
     const tenantId = req.user?.tenantId; // rota pública: normalmente undefined.
 
-    // LAN-B5: grade fixa de slots (ver DEFAULT_AVAILABILITY_SLOTS no topo do arquivo).
-    const allSlots = DEFAULT_AVAILABILITY_SLOTS;
-
     // LAN-A3: âncora ao meio-dia BR do dia pedido (evita virada de data em UTC).
     const dayAnchor = new Date(`${date}T12:00:00.000-03:00`);
 
     // LAN-B5: availability e create precisam falar do MESMO barbeiro. O front envia o
-    // User id do barbeiro; getBusyIntervals precisa do barber_profile_id. Se não
-    // resolver, não há barbeiro válido → sem horários.
-    const barberProfileId = await bookingService.getBarberProfileId(barberId, tenantId);
+    // User id do barbeiro; getBusyIntervals precisa do barber_profile_id. Buscamos o
+    // profile e o expediente do tenant (dono do barbeiro) em paralelo.
+    const [barberProfileId, businessHours] = await Promise.all([
+      bookingService.getBarberProfileId(barberId, tenantId),
+      bookingService.getBusinessHoursByBarber(barberId),
+    ]);
     if (!barberProfileId) {
       return reply.send({ availableSlots: [] });
     }
+
+    // Grade de slots derivada do expediente do tenant (fallback = grade histórica
+    // se o tenant não resolver). A duração do serviço NÃO entra aqui de propósito —
+    // a grade usa o passo do intervalo; o filtro por duração acontece na checagem
+    // de sobreposição abaixo (mesma semântica da versão anterior).
+    const allSlots = generateDaySlots(businessHours ?? DEFAULT_BUSINESS_HOURS);
 
     // LAN-B5 (bug corrigido): a DURAÇÃO do serviço importa. Um slot só está disponível
     // se [slot, slot+duração) não sobrepõe NENHUM booking/bloqueio — antes comparava só

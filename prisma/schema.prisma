@@ -1,0 +1,355 @@
+generator client {
+  provider        = "prisma-client-js"
+  engineType      = "library"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [uuid_ossp(map: "uuid-ossp")]
+}
+
+enum Role {
+  SUPERADMIN
+  TENANT_ADMIN
+  BARBER
+  CLIENT
+  RECEPTIONIST
+}
+
+enum BookingStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+enum ItemType {
+  SERVICE
+  PRODUCT
+}
+
+enum PaymentGateway {
+  ASAAS
+  STRIPE
+  MERCADO_PAGO
+  MANUAL
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REFUNDED
+  FAILED
+}
+
+enum CashRegisterStatus {
+  OPEN
+  CLOSED
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  ADVANCE
+  COMMISSION_PAYMENT
+}
+
+enum PaymentMethod {
+  CASH
+  PIX
+  CREDIT_CARD
+  DEBIT_CARD
+  OTHER
+}
+
+model Tenant {
+  id                        String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  slug                      String   @unique @db.VarChar(255)
+  custom_domain             String?  @unique @db.VarChar(255)
+  name                      String   @db.VarChar(255)
+  theme_bg                  String   @default("#080808") @db.VarChar(7)
+  theme_card                String   @default("#121212") @db.VarChar(7)
+  theme_text                String   @default("#A1A1AA") @db.VarChar(7)
+  theme_title               String   @default("#FFFFFF") @db.VarChar(7)
+  theme_button_bg           String   @default("#FFFFFF") @db.VarChar(7)
+  theme_button_text         String   @default("#000000") @db.VarChar(7)
+  theme_accent              String   @default("#4ade80") @db.VarChar(7)
+  font_family               String   @default("Inter") @db.VarChar(50)
+  logo_url                  String?  @db.VarChar(1024)
+
+  // --- Personalização da página pública ---
+  // Preset de layout do site inteiro (fonte de verdade da estrutura).
+  site_preset               String   @default("classic") @db.VarChar(30)
+  // --- Conteúdo (usado pelos presets) ---
+  address                   String?  @db.VarChar(255)
+  page_headline             String?  @db.VarChar(120)
+  page_subheadline          String?  @db.VarChar(280)
+  hero_layout               String   @default("center") @db.VarChar(20) // center | left | image-bg | image-split
+  hero_image_url            String?  @db.VarChar(1024)
+  show_stats                Boolean  @default(true)
+  show_team                 Boolean  @default(true)
+  show_reviews              Boolean  @default(true)
+  stat_clients              String?  @db.VarChar(20)
+  stat_rating               String?  @db.VarChar(20)
+  stat_experience           String?  @db.VarChar(20)
+
+  plan_tier                 String   @default("STARTER") @db.VarChar(20)
+  is_active                 Boolean  @default(true)
+  stripe_account_id         String?  @db.VarChar(255)
+  asaas_wallet_id           String?  @db.VarChar(255)
+  // Credenciais Mercado Pago do DONO da barbearia (pagamento do cliente/corte).
+  // Nullable: nem todo tenant terá pagamento online (PIX) ativo.
+  // TODO(SEC-6-1): mp_access_token é um SEGREDO e deve ser CIFRADO em repouso
+  // (não guardar em plaintext). Por ora armazenado como VarChar até a trilha de cripto.
+  mp_access_token           String?  @db.VarChar(255)
+  mp_user_id                String?  @db.VarChar(255)
+  whatsapp_session_status   String   @default("DISCONNECTED") @db.VarChar(50)
+  cancellation_policy_hours Int      @default(2)
+
+  // --- Expediente / grade de horários (availability) ---
+  // Horários no formato 'HH:mm' no fuso da barbearia (America/Sao_Paulo).
+  // Defaults reproduzem EXATAMENTE a grade hardcoded anterior: aberto 08:00–18:00,
+  // almoço 12:00–13:00, slots de 30min → 08:00..11:30 e 13:00..17:30.
+  // TODO(expediente-por-dia): hoje é um único expediente para todos os dias; um
+  // horário por dia da semana exigiria JSON/tabela dedicada.
+  opening_time              String   @default("08:00") @db.VarChar(5)
+  closing_time              String   @default("18:00") @db.VarChar(5)
+  // Almoço opcional: se qualquer um for nulo, não há pausa. Slots que caem em
+  // [lunch_start, lunch_end) são removidos da grade.
+  lunch_start               String?  @default("12:00") @db.VarChar(5)
+  lunch_end                 String?  @default("13:00") @db.VarChar(5)
+  slot_interval_minutes     Int      @default(30)
+
+  global_commission_rate    Decimal  @default(50.00) @db.Decimal(5, 2)
+  privacy_policy_url        String?  @db.VarChar(1024)
+  terms_of_service_url      String?  @db.VarChar(1024)
+  created_at                DateTime @default(now()) @db.Timestamptz()
+  updated_at                DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  users           User[]
+  barber_profiles BarberProfile[]
+  catalog_items   CatalogItem[]
+  bookings        Booking[]
+  payments        Payment[]
+  commissions     CommissionLedger[]
+  blocked_slots   BlockedSlot[]
+  cashRegisters   CashRegister[]
+  transactions    Transaction[]
+
+  @@index([slug])
+  @@index([custom_domain])
+}
+
+model User {
+  id                 String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id          String    @db.Uuid
+  role               Role
+  name               String    @db.VarChar(255)
+  phone              String    @db.VarChar(20)
+  email              String?   @db.VarChar(255)
+  password_hash      String?   @db.VarChar(255)
+  lgpd_consent_at    DateTime  @db.Timestamptz()
+  lgpd_anonymized_at DateTime? @db.Timestamptz()
+  fidelity_points    Int       @default(0)
+  no_show_count      Int       @default(0)
+  created_at         DateTime  @default(now()) @db.Timestamptz()
+  updated_at         DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  barber_profile BarberProfile?
+  bookings       Booking[] // Como cliente
+
+  @@unique([tenant_id, phone])
+  @@index([tenant_id])
+  @@index([tenant_id, role]) // CRM/dashboard/barbers filtram usuários por papel dentro do tenant
+}
+
+model BarberProfile {
+  id                      String  @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  user_id                 String  @unique @db.Uuid
+  tenant_id               String  @db.Uuid
+  default_commission_rate Decimal @default(50.00) @db.Decimal(5, 2)
+  pix_key                 String? @db.VarChar(255)
+  bio                     String? @db.Text
+  avatar_url              String? @db.VarChar(1024)
+  is_active               Boolean @default(true)
+  asaas_wallet_id         String? @db.VarChar(255)
+
+  user           User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  tenant         Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  item_overrides BarberItemOverride[]
+  booking_items  BookingItem[] // Serviços que ele executou
+  commissions    CommissionLedger[]
+  blocked_slots  BlockedSlot[]
+  transactions   Transaction[]
+
+  @@index([tenant_id])
+}
+
+model CatalogItem {
+  id                     String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id              String   @db.Uuid
+  type                   ItemType
+  category               String   @db.VarChar(50) // HAIR, BEARD, PRODUCT
+  name                   String   @db.VarChar(255)
+  description            String?  @db.Text
+  base_price             Decimal  @db.Decimal(10, 2)
+  duration_minutes       Int      @default(0)
+  fidelity_points_earned Int      @default(0)
+  stock_quantity         Int      @default(0)
+  is_active              Boolean  @default(true)
+  created_at             DateTime @default(now()) @db.Timestamptz()
+
+  tenant        Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  overrides     BarberItemOverride[]
+  booking_items BookingItem[]
+
+  @@index([tenant_id])
+}
+
+model BarberItemOverride {
+  id                      String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id               String   @db.Uuid
+  barber_profile_id       String   @db.Uuid
+  catalog_item_id         String   @db.Uuid
+  custom_price            Decimal? @db.Decimal(10, 2)
+  custom_duration_minutes Int?
+  custom_commission_rate  Decimal? @db.Decimal(5, 2)
+
+  barber_profile BarberProfile @relation(fields: [barber_profile_id], references: [id], onDelete: Cascade)
+  catalog_item   CatalogItem   @relation(fields: [catalog_item_id], references: [id], onDelete: Cascade)
+
+  @@unique([barber_profile_id, catalog_item_id])
+}
+
+model Booking {
+  id                       String        @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id                String        @db.Uuid
+  client_id                String?       @db.Uuid
+  start_time               DateTime      @db.Timestamptz()
+  end_time                 DateTime      @db.Timestamptz()
+  status                   BookingStatus @default(PENDING_PAYMENT)
+  total_amount             Decimal       @db.Decimal(10, 2)
+  deposit_paid             Decimal       @default(0.00) @db.Decimal(10, 2)
+  google_calendar_event_id String?       @db.VarChar(255)
+  notes                    String?       @db.Text
+  created_at               DateTime      @default(now()) @db.Timestamptz()
+  updated_at               DateTime      @default(now()) @updatedAt @db.Timestamptz()
+
+  tenant   Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  client   User?         @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  items    BookingItem[]
+  payments Payment[]
+
+  @@index([tenant_id])
+  @@index([start_time, end_time]) // Crucial para queries de conflito de agenda
+  @@index([tenant_id, status]) // getAll/dashboard filtram por status dentro do tenant
+  @@index([tenant_id, start_time]) // getAll/dashboard/revenue-series filtram por data dentro do tenant
+}
+
+model CashRegister {
+  id              String             @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id       String             @db.Uuid
+  opened_at       DateTime           @default(now()) @db.Timestamptz()
+  closed_at       DateTime?          @db.Timestamptz()
+  opening_balance Decimal            @default(0.00) @db.Decimal(10, 2)
+  closing_balance Decimal?           @db.Decimal(10, 2)
+  status          CashRegisterStatus @default(OPEN)
+  notes           String?            @db.Text
+
+  tenant       Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@index([tenant_id, status])
+}
+
+model Transaction {
+  id                String          @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id         String          @db.Uuid
+  cash_register_id  String?         @db.Uuid
+  barber_profile_id String?         @db.Uuid
+  type              TransactionType
+  amount            Decimal         @db.Decimal(10, 2)
+  payment_method    PaymentMethod   @default(CASH)
+  description       String?         @db.Text
+  created_at        DateTime        @default(now()) @db.Timestamptz()
+
+  tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  cash_register  CashRegister?  @relation(fields: [cash_register_id], references: [id], onDelete: Cascade)
+  barber_profile BarberProfile? @relation(fields: [barber_profile_id], references: [id], onDelete: SetNull)
+
+  @@index([tenant_id, type])
+  @@index([tenant_id, created_at]) // dashboard financeiro filtra transações do dia por tenant
+  @@index([cash_register_id])
+}
+
+model BookingItem {
+  id                      String  @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id               String  @db.Uuid
+  booking_id              String  @db.Uuid
+  catalog_item_id         String  @db.Uuid
+  barber_profile_id       String  @db.Uuid
+  price_charged           Decimal @db.Decimal(10, 2)
+  commission_rate_applied Decimal @db.Decimal(5, 2)
+
+  booking        Booking            @relation(fields: [booking_id], references: [id], onDelete: Cascade)
+  catalog_item   CatalogItem        @relation(fields: [catalog_item_id], references: [id], onDelete: Restrict)
+  barber_profile BarberProfile      @relation(fields: [barber_profile_id], references: [id], onDelete: Restrict)
+  commissions    CommissionLedger[]
+
+  @@index([booking_id])
+}
+
+model Payment {
+  id                     String         @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id              String         @db.Uuid
+  booking_id             String         @db.Uuid
+  gateway_provider       PaymentGateway @default(ASAAS)
+  gateway_transaction_id String?        @db.VarChar(255)
+  payment_method         String?        @db.VarChar(50) // PIX, CREDIT_CARD
+  amount                 Decimal        @db.Decimal(10, 2)
+  status                 PaymentStatus  @default(PENDING)
+  created_at             DateTime       @default(now()) @db.Timestamptz()
+
+  tenant  Tenant  @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  booking Booking @relation(fields: [booking_id], references: [id], onDelete: Cascade)
+
+  @@index([booking_id])
+}
+
+model CommissionLedger {
+  id                String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id         String   @db.Uuid
+  booking_item_id   String   @db.Uuid
+  barber_profile_id String   @db.Uuid
+  amount_due        Decimal  @db.Decimal(10, 2)
+  status            String   @default("UNPAID") @db.VarChar(50)
+  created_at        DateTime @default(now()) @db.Timestamptz()
+
+  tenant         Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  booking_item   BookingItem   @relation(fields: [booking_item_id], references: [id], onDelete: Cascade)
+  barber_profile BarberProfile @relation(fields: [barber_profile_id], references: [id], onDelete: Cascade)
+
+  @@index([barber_profile_id, status])
+}
+
+model BlockedSlot {
+  id                String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id         String    @db.Uuid
+  barber_profile_id String    @db.Uuid
+  date              DateTime? @db.Date // Null se for recorrente
+  start_time        String    @db.VarChar(5) // HH:mm
+  end_time          String    @db.VarChar(5) // HH:mm
+  is_recurring      Boolean   @default(false)
+  recurring_days    Int[] // 0=Domingo, 1=Segunda, etc.
+  reason            String?   @db.VarChar(255)
+  created_at        DateTime  @default(now()) @db.Timestamptz()
+  updated_at        DateTime  @default(now()) @updatedAt @db.Timestamptz()
+
+  tenant         Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  barber_profile BarberProfile @relation(fields: [barber_profile_id], references: [id], onDelete: Cascade)
+
+  @@index([barber_profile_id, date])
+}

@@ -14,6 +14,7 @@ vi.mock('../services/booking.service', async (importOriginal) => {
       getBarberProfileId: vi.fn(),
       getServiceDuration: vi.fn(),
       getBusyIntervals: vi.fn(),
+      getBusinessHoursByBarber: vi.fn(),
     },
   };
 });
@@ -75,6 +76,9 @@ describe('BookingController.getAvailability', () => {
     mockedService.getBarberProfileId.mockResolvedValue(BARBER_PROFILE_ID);
     mockedService.getServiceDuration.mockResolvedValue(30);
     mockedService.getBusyIntervals.mockResolvedValue([]);
+    // null → o controller usa DEFAULT_BUSINESS_HOURS, que reproduz o FULL_GRID
+    // (mesma grade histórica). Exercita também o caminho de fallback público.
+    mockedService.getBusinessHoursByBarber.mockResolvedValue(null);
   });
 
   it('returns the full grid when nothing is busy', async () => {
