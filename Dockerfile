@@ -29,8 +29,12 @@ COPY package.json pnpm-lock.yaml ./
 # `--reporter=append-only`: o padrão do pnpm é um spinner de TTY, que no log do
 # Render não imprime nada. São 590 pacotes — sem isto o passo fica minutos mudo
 # e é impossível distinguir "instalando" de "travado".
+#
+# `--ignore-scripts`: neste estágio só existem package.json e o lockfile. O
+# `postinstall` do projeto roda `prisma generate`, que precisa de prisma/schema
+# — copiado apenas no estágio seguinte. A geração acontece lá, explicitamente.
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile --reporter=append-only
+    pnpm install --frozen-lockfile --ignore-scripts --reporter=append-only
 
 
 FROM dependencies AS builder
