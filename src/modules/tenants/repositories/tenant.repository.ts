@@ -50,6 +50,8 @@ export interface ITenantRepository {
   slugTakenByOther(slug: string, excludeTenantId: string): Promise<boolean>;
   /** Total de barbearias já cadastradas — decide a cortesia de lançamento. */
   countTenants(): Promise<number>;
+  /** Profissionais ativos da barbearia — entram no cálculo da mensalidade. */
+  countActiveBarbers(tenantId: string): Promise<number>;
   createTenantWithAdmin(params: CreateTenantWithAdminParams): Promise<{ tenantId: string; userId: string }>;
   findPublicBySlug(slug: string): Promise<PublicTenant | null>;
   findOwnerById(tenantId: string): Promise<OwnerTenant | null>;
@@ -72,6 +74,10 @@ export class PrismaTenantRepository implements ITenantRepository {
 
   async countTenants(): Promise<number> {
     return prisma.tenant.count();
+  }
+
+  async countActiveBarbers(tenantId: string): Promise<number> {
+    return prisma.barberProfile.count({ where: { tenant_id: tenantId, is_active: true } });
   }
 
   async createTenantWithAdmin(params: CreateTenantWithAdminParams) {

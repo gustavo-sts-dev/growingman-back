@@ -35,6 +35,11 @@ class FakeTenantRepository implements ITenantRepository {
   async countTenants() {
     return this.tenantCount;
   }
+  /** Profissionais ativos — entram no cálculo da mensalidade. */
+  activeBarbers = 0;
+  async countActiveBarbers() {
+    return this.activeBarbers;
+  }
   /** Guarda os params para os testes inspecionarem o que foi gravado. */
   created?: CreateTenantWithAdminParams;
   async createTenantWithAdmin(p: CreateTenantWithAdminParams) {
@@ -150,6 +155,14 @@ describe('TenantService (repositório em memória)', () => {
     // O Asaas não pode ser tocado: é justamente essa dependência que o modo dispensa.
     expect(asaasService.createCustomer).not.toHaveBeenCalled();
     expect(asaasService.createPixPayment).not.toHaveBeenCalled();
+  });
+
+  it('getSubscriptionPricing deriva a mensalidade dos profissionais ativos', async () => {
+    repo.activeBarbers = 4;
+    await expect(service.getSubscriptionPricing('t1')).resolves.toMatchObject({
+      activeBarbers: 4,
+      total: 170, // 110 de base + 4 x 15
+    });
   });
 
   it('updateMyTenant rejeita slug em uso por outro (409)', async () => {

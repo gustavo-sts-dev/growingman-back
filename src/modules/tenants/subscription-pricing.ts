@@ -1,0 +1,38 @@
+/**
+ * Política de preço da assinatura SaaS.
+ *
+ * O valor não é fixo: cada barbearia paga uma base mais um adicional por
+ * profissional ativo. Isolado aqui porque o mesmo cálculo é usado no onboarding
+ * (fatura inicial) e na consulta do plano pelo painel — duplicar a fórmula é
+ * como preços divergem entre a tela e a cobrança.
+ */
+
+/** Mensalidade mínima, já com uma barbearia sem nenhum profissional cadastrado. */
+export const SUBSCRIPTION_BASE_PRICE = 110.0;
+
+/** Acréscimo por profissional ativo. */
+export const SUBSCRIPTION_PRICE_PER_BARBER = 15.0;
+
+export interface SubscriptionPricing {
+  basePrice: number;
+  pricePerBarber: number;
+  activeBarbers: number;
+  total: number;
+}
+
+/**
+ * Só profissionais ATIVOS entram na conta: desativar alguém precisa reduzir a
+ * mensalidade, senão a barbearia paga por quem não atende mais.
+ */
+export function calculateSubscriptionPricing(activeBarbers: number): SubscriptionPricing {
+  const barbers = Math.max(0, Math.trunc(activeBarbers));
+
+  return {
+    basePrice: SUBSCRIPTION_BASE_PRICE,
+    pricePerBarber: SUBSCRIPTION_PRICE_PER_BARBER,
+    activeBarbers: barbers,
+    // Arredondado a 2 casas: o valor vira dinheiro na cobrança do Asaas e
+    // ponto flutuante acumula resto (ex.: 0.1 + 0.2).
+    total: Number((SUBSCRIPTION_BASE_PRICE + SUBSCRIPTION_PRICE_PER_BARBER * barbers).toFixed(2)),
+  };
+}

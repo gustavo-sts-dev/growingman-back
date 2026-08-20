@@ -72,9 +72,20 @@ export class StorageService {
     return `${folder}/${randomUUID()}.${ext}`;
   }
 
-  /** Monta a URL pública final de um objeto (a salvar no banco). */
+  /**
+   * Monta a URL pública final de um objeto (a salvar no banco).
+   *
+   * `S3_PUBLIC_URL` é a base onde os objetos vivem — a RAIZ DO BUCKET, não a do
+   * servidor. Antes o bucket era concatenado aqui, o que assumia a convenção do
+   * MinIO (`/{bucket}/{key}`) e quebrava em provedores cujo domínio público já
+   * aponta para o bucket, como o R2: a imagem subia e a URL dava 404.
+   *
+   * Configure a variável com o caminho completo até a raiz:
+   *   MinIO → http://localhost:9000/icon-uploads
+   *   R2    → https://cdn.seudominio.com.br
+   */
   publicUrl(key: string): string {
-    return `${env.S3_PUBLIC_URL.replace(/\/$/, '')}/${this.bucket}/${key}`;
+    return `${env.S3_PUBLIC_URL.replace(/\/$/, '')}/${key}`;
   }
 
   /**

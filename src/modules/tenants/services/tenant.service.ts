@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { addMonths } from "date-fns";
 import { asaasService } from "../../payments/services/asaas.service";
 import { env } from "../../../config/env";
+import { calculateSubscriptionPricing } from "../subscription-pricing";
 import { AppError } from "../../../shared/errors/AppError";
 import { pickDefined } from "../../../shared/utils/pick-defined";
 import bcrypt from "bcryptjs";
@@ -62,7 +63,6 @@ const TENANT_DEFINED_FIELDS = [
 ] as const;
 
 const BCRYPT_SALT_ROUNDS = 10;
-const SAAS_SUBSCRIPTION_PRICE = 299.0;
 
 /**
  * Promoção de lançamento: as primeiras barbearias entram sem cobrança e ganham
@@ -154,9 +154,13 @@ export class TenantService {
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 3);
 
+    // Barbearia recém-criada ainda não tem profissional: a primeira fatura é
+    // a base. O adicional por profissional entra nas cobranças seguintes.
+    const pricing = calculateSubscriptionPricing(0);
+
     const pixPayment = await asaasService.createPixPayment(
       customer.id,
-      SAAS_SUBSCRIPTION_PRICE,
+      pricing.total,
       dueDate,
       `Assinatura Growingman Premium - ${data.tenantName}`,
     );
@@ -168,7 +172,7 @@ export class TenantService {
         paymentId: pixPayment.id,
         invoiceUrl: pixPayment.invoiceUrl,
         dueDate: dueDate.toISOString().split("T")[0],
-        value: SAAS_SUBSCRIPTION_PRICE,
+        value: pricing.total,
         qrCodeBase64: qrCode.encodedImage,
         qrCodePayload: qrCode.payload,
       };
@@ -188,6 +192,17 @@ export class TenantService {
     const tenant = await this.repo.findOwnerById(tenantId);
     if (!tenant) return null;
     return this.stripSecret(tenant);
+  }
+
+  /**
+   * Mensalidade atual da barbearia, derivada do número de profissionais ativos.
+   * Calculada na hora em vez de guardada em coluna: assim não existe o estado
+   * intermediário de um preço gravado que envelheceu depois de alguém ativar ou
+   * desativar um profissional.
+   */
+  async getSubscriptionPricing(tenantId: string) {
+    const activeBarbers = await this.repo.countActiveBarbers(tenantId);
+    return calculateSubscriptionPricing(activeBarbers);
   }
 
   async updateMyTenant(tenantId: string, data: UpdateMyTenantInput) {

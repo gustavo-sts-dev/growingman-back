@@ -37,6 +37,12 @@ export class TenantController {
     return reply.send(tenant);
   }
 
+  getMySubscription = async (req: FastifyRequest, reply: FastifyReply) => {
+    const tenantId = requireTenantId(req);
+    const pricing = await tenantService.getSubscriptionPricing(tenantId);
+    return reply.send(pricing);
+  };
+
   updateMyTenant = async (req: FastifyRequest, reply: FastifyReply) => {
     const tenantId = requireTenantId(req);
     // SEC: valida + filtra o body pela allowlist do schema (mass-assignment safe)
