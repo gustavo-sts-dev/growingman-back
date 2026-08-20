@@ -19,15 +19,29 @@ import { env } from '../../config/env';
  * final, que é salva no banco (ex.: logo_url do tenant).
  */
 export class StorageService {
+  private readonly credentials =
+    env.S3_ACCESS_KEY && env.S3_SECRET_KEY
+      ? {
+          accessKeyId: env.S3_ACCESS_KEY,
+          secretAccessKey: env.S3_SECRET_KEY,
+        }
+      : undefined;
+
   private client = new S3Client({
-    endpoint: env.S3_ENDPOINT,
+    endpoint: env.S3_ENDPOINT || undefined,
     region: env.S3_REGION,
-    credentials: {
-      accessKeyId: env.S3_ACCESS_KEY,
-      secretAccessKey: env.S3_SECRET_KEY,
-    },
+    credentials: this.credentials,
     // Necessário para MinIO e a maioria dos S3 self-hosted (path-style URLs).
-    forcePathStyle: true,
+    forcePathStyle: Boolean(env.S3_ENDPOINT),
+  });
+
+  // A assinatura inclui o host. URLs abertas pelo navegador precisam ser
+  // assinadas desde o início com o endpoint HTTPS público do storage.
+  private uploadClient = new S3Client({
+    endpoint: env.S3_PRESIGN_ENDPOINT || env.S3_ENDPOINT || undefined,
+    region: env.S3_REGION,
+    credentials: this.credentials,
+    forcePathStyle: Boolean(env.S3_PRESIGN_ENDPOINT || env.S3_ENDPOINT),
   });
 
   private readonly bucket = env.S3_BUCKET;
@@ -37,14 +51,12 @@ export class StorageService {
     'image/jpeg',
     'image/png',
     'image/webp',
-    'image/svg+xml',
   ];
 
   private static readonly EXT: Record<string, string> = {
     'image/jpeg': 'jpg',
     'image/png': 'png',
     'image/webp': 'webp',
-    'image/svg+xml': 'svg',
   };
 
   isAllowedType(contentType: string): boolean {
@@ -73,7 +85,7 @@ export class StorageService {
    */
   async createUploadUrl(folder: string, contentType: string) {
     if (!this.isAllowedType(contentType)) {
-      throw new Error('Tipo de arquivo não permitido. Use JPG, PNG, WEBP ou SVG.');
+      throw new Error('Tipo de arquivo não permitido. Use JPG, PNG ou WEBP.');
     }
 
     const key = this.buildKey(folder, contentType);
@@ -84,7 +96,9 @@ export class StorageService {
       ContentType: contentType,
     });
 
-    const uploadUrl = await getSignedUrl(this.client, command, { expiresIn: 60 * 5 });
+    const uploadUrl = await getSignedUrl(this.uploadClient, command, {
+      expiresIn: 60 * 5,
+    });
 
     return {
       uploadUrl,

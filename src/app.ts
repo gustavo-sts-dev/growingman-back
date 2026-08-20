@@ -11,6 +11,7 @@ import { bookingRoutes } from './modules/bookings/routes';
 import { authRoutes } from './modules/auth/routes';
 import { dashboardRoutes } from './modules/dashboard/routes';
 import { paymentRoutes } from './modules/payments/routes';
+import { mpOAuthRoutes, mpOAuthShortCallbackRoute } from './modules/payments/mp-oauth.routes';
 import { tenantRoutes } from './modules/tenants/routes';
 import { financeRoutes } from './modules/finance/routes';
 import { crmRoutes } from './modules/crm/routes/crm.routes';
@@ -19,11 +20,12 @@ import { errorHandler } from './shared/errors/errorHandler';
 import { authPlugin } from './shared/plugins/auth';
 import { authorizationPlugin } from './shared/plugins/authorization';
 import { setupRateLimit } from './config/rate-limit';
+import { prismaBase } from './shared/plugins/prisma';
 
 export const app = fastify({
   logger: {
     enabled: true,
-    level: env.NODE_ENV === "production" ? "error" : "info",
+    level: env.LOG_LEVEL,
   },
   trustProxy: true,
 }).withTypeProvider<ZodTypeProvider>();
@@ -34,6 +36,21 @@ app.setSerializerCompiler(serializerCompiler);
 
 app.get('/', async () => {
   return { status: 'ok', version: 'v3', env: env.NODE_ENV };
+});
+
+app.get('/health/live', async () => ({
+  status: 'ok',
+  uptime: Math.floor(process.uptime()),
+}));
+
+app.get('/health/ready', async (_request, reply) => {
+  try {
+    await prismaBase.$queryRaw`SELECT 1`;
+    return { status: 'ready' };
+  } catch (error) {
+    app.log.error(error, 'Readiness check failed');
+    return reply.code(503).send({ status: 'not_ready' });
+  }
 });
 
 const allowedOrigins = env.ALLOWED_ORIGINS ? env.ALLOWED_ORIGINS.split(',').map((origin: string) => origin.trim()) : [];
@@ -84,8 +101,8 @@ app.register(helmet, {
       imgSrc: ["'self'", "data:", "https:"],
       connectSrc: [
         "'self'",
-        "https://icon-style-backend.vercel.app",
-        "https://www.icon-style.com.br",
+        "https://growingman-style-backend.vercel.app",
+        "https://www.growingman-style.com.br",
       ],
       fontSrc: [
         "'self'",
@@ -135,8 +152,8 @@ if (env.NODE_ENV !== 'production') {
   app.register(fastifySwagger, {
     openapi: {
       info: {
-        title: 'Icon Barbearia API',
-        description: 'API documentation for Icon Barbearia',
+        title: 'Growingman Barbearia API',
+        description: 'API documentation for Growingman Barbearia',
         version: '1.0.0',
       },
       components: {
@@ -166,6 +183,10 @@ app.register(dashboardRoutes, { prefix: '/api/dashboard' });
 app.register(financeRoutes, { prefix: '/api/finance' });
 app.register(crmRoutes, { prefix: '/api/crm' });
 app.register(uploadRoutes, { prefix: '/api/uploads' });
+app.register(mpOAuthRoutes, { prefix: '/api/payments/mp' });
+// Sem prefixo: o callback do MP também atende em /mp-callback (URL curta, para
+// caber no campo de redirect URI do painel do Mercado Pago).
+app.register(mpOAuthShortCallbackRoute);
 app.register(paymentRoutes, { prefix: '/api/webhooks' });
 
 app.setErrorHandler(errorHandler);

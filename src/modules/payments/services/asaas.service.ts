@@ -45,60 +45,35 @@ function generateRandomCpf(): string {
 export class AsaasService {
   private get baseUrl() {
     return env.ASAAS_ENVIRONMENT === 'sandbox' 
-      ? 'https://sandbox.asaas.com/api/v3' 
+      ? 'https://api-sandbox.asaas.com/v3'
       : 'https://api.asaas.com/v3';
   }
 
-  // Refatorado para o modelo Multi-tenant (White-Label)
-  // Recebe a chave da barbearia. Se não houver, usa a master key (apenas para debug ou conta principal).
-  private getHeaders(tenantApiKey?: string) {
-    const key = tenantApiKey || env.ASAAS_API_KEY;
+  // O Asaas pertence à plataforma e cobra somente a assinatura do SaaS.
+  // Pagamentos de cortes nunca usam credenciais individuais de tenants/barbeiros.
+  private getHeaders() {
+    const key = env.ASAAS_API_KEY;
     if (!key) {
       throw new AppError('Chave da API do Asaas ausente no contexto deste Tenant.', 500);
     }
     return {
       'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      'User-Agent': 'Growingman/1.0',
       'access_token': key,
     };
   }
 
-  // 1. Cria Subconta White-Label (Novo fluxo da Sprint 2)
-  async createTenantSubaccount(name: string, cpfCnpj: string, email: string): Promise<{ apiKey: string, walletId: string }> {
-    const response = await fetch(`${this.baseUrl}/accounts`, {
-      method: 'POST',
-      headers: this.getHeaders(), // Cria a partir da conta Master
-      body: JSON.stringify({
-        name,
-        email,
-        cpfCnpj,
-        // Configurações fiscais padrão para subcontas
-        companyType: 'MEI',
-      }),
-      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error('Asaas Create Subaccount Error:', data);
-      throw new AppError(data.errors?.[0]?.description || 'Erro ao criar subconta no Asaas', 400);
-    }
-
-    return {
-      apiKey: data.apiKey,
-      walletId: data.walletId
-    };
-  }
-
-  // 2. Cria o cliente no Asaas (usando a subconta do Tenant)
-  async createCustomer(name: string, phone: string, email?: string, cpfCnpj?: string, tenantApiKey?: string): Promise<CustomerResponse> {
-    const body: any = { name, mobilePhone: phone };
+  // 1. Cria o cliente da assinatura SaaS na conta master da Growingman.
+  async createCustomer(name: string, phone: string, email?: string, cpfCnpj?: string): Promise<CustomerResponse> {
+    const body: any = { name };
+    if (phone && !/^0+$/.test(phone.replace(/\D/g, ''))) body.mobilePhone = phone;
     if (email) body.email = email;
     body.cpfCnpj = cpfCnpj || generateRandomCpf();
 
     const response = await fetch(`${this.baseUrl}/customers`, {
       method: 'POST',
-      headers: this.getHeaders(tenantApiKey),
+      headers: this.getHeaders(),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
@@ -107,20 +82,18 @@ export class AsaasService {
 
     if (!response.ok) {
       console.error('Asaas Create Customer Error:', data);
-      throw new AppError(data.errors?.[0]?.description || 'Erro ao criar cliente na subconta Asaas', 400);
+      throw new AppError(data.errors?.[0]?.description || 'Erro ao criar cliente no Asaas', 400);
     }
 
     return data as CustomerResponse;
   }
 
-  // 3. Cria a cobrança PIX com SPLIT PAYMENT opcional
+  // 2. Cria a cobrança PIX da assinatura SaaS na conta master.
   async createPixPayment(
     customerId: string, 
     value: number, 
     dueDate: Date, 
-    description: string, 
-    tenantApiKey?: string,
-    splitOptions?: { barberWalletId: string, barberCommissionValue: number }
+    description: string,
   ): Promise<PaymentResponse> {
     const formattedDueDate = dueDate.toISOString().split('T')[0];
 
@@ -132,19 +105,9 @@ export class AsaasService {
       description,
     };
 
-    // A mágica do Split Payment ocorre aqui
-    if (splitOptions && splitOptions.barberWalletId) {
-      body.split = [
-        {
-          walletId: splitOptions.barberWalletId,
-          fixedValue: splitOptions.barberCommissionValue,
-        }
-      ];
-    }
-
     const response = await fetch(`${this.baseUrl}/payments`, {
       method: 'POST',
-      headers: this.getHeaders(tenantApiKey),
+      headers: this.getHeaders(),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
@@ -159,11 +122,11 @@ export class AsaasService {
     return data as PaymentResponse;
   }
 
-  // 4. Deleta a cobrança se o carrinho expirar (Usado pelo Worker do BullMQ)
-  async deletePixPayment(paymentId: string, tenantApiKey: string): Promise<void> {
+  // 3. Deleta uma cobrança pendente quando necessário.
+  async deletePixPayment(paymentId: string): Promise<void> {
     const response = await fetch(`${this.baseUrl}/payments/${paymentId}`, {
       method: 'DELETE',
-      headers: this.getHeaders(tenantApiKey),
+      headers: this.getHeaders(),
       signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
@@ -174,11 +137,11 @@ export class AsaasService {
     }
   }
 
-  // 5. Validação Reversa do Webhook (Zero-Trust)
-  async getPaymentStatus(paymentId: string, tenantApiKey?: string): Promise<PaymentResponse> {
+  // 4. Validação reversa do webhook (Zero-Trust).
+  async getPaymentStatus(paymentId: string): Promise<PaymentResponse> {
     const response = await fetch(`${this.baseUrl}/payments/${paymentId}`, {
       method: 'GET',
-      headers: this.getHeaders(tenantApiKey),
+      headers: this.getHeaders(),
       signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 
@@ -190,11 +153,11 @@ export class AsaasService {
     return data as PaymentResponse;
   }
 
-  // 6. Obtém o QR Code do PIX gerado
-  async getPixQrCode(paymentId: string, tenantApiKey?: string): Promise<{ encodedImage: string, payload: string }> {
+  // 5. Obtém o QR Code do PIX gerado.
+  async getPixQrCode(paymentId: string): Promise<{ encodedImage: string, payload: string }> {
     const response = await fetch(`${this.baseUrl}/payments/${paymentId}/pixQrCode`, {
       method: 'GET',
-      headers: this.getHeaders(tenantApiKey),
+      headers: this.getHeaders(),
       signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
     });
 

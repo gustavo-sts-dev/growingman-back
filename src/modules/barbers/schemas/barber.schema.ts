@@ -10,10 +10,10 @@ export const createBarberSchema = z.object({
   fullName: z.string({ message: 'Nome completo é obrigatório' }).trim().min(3, 'Nome deve ter ao menos 3 caracteres').max(255),
   email: z.string({ message: 'E-mail é obrigatório' }).email('E-mail inválido'),
   phone: z.string().min(10, 'Telefone deve ter ao menos 10 dígitos').max(20),
-  password: z.string().min(6, 'Senha deve ter ao menos 6 caracteres'),
+  password: z.string().min(12, 'Senha deve ter ao menos 12 caracteres'),
   specialties: z.array(z.string()).optional(),
+  avatarUrl: z.string().url().nullable().optional(),
   commissionPercentage: z.number().min(0, 'Comissão não pode ser negativa').max(100, 'Comissão não pode exceder 100%').optional(),
-  asaasWalletId: z.string().optional(),
   workSchedule: z
     .object({
       monday: workDaySchema,

@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TenantService } from './tenant.service';
+import { env } from '../../../config/env';
+import { asaasService } from '../../payments/services/asaas.service';
 import {
   ITenantRepository,
   OwnerTenant,
@@ -10,10 +12,10 @@ import { Prisma } from '@prisma/client';
 // Asaas é chamado no onboarding; mockamos para não tocar rede.
 vi.mock('../../payments/services/asaas.service', () => ({
   asaasService: {
-    createTenantSubaccount: vi.fn().mockResolvedValue({ walletId: 'w1', apiKey: 'k1' }),
     createCustomer: vi.fn().mockResolvedValue({ id: 'cust-1' }),
     createPixPayment: vi.fn().mockResolvedValue({ id: 'pay-1', invoiceUrl: 'u' }),
     getPixQrCode: vi.fn().mockResolvedValue({ encodedImage: 'img', payload: 'p' }),
+    deletePixPayment: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -28,7 +30,15 @@ class FakeTenantRepository implements ITenantRepository {
   async slugTakenByOther(slug: string) {
     return this.slugs.has(slug);
   }
-  async createTenantWithAdmin(_p: CreateTenantWithAdminParams) {
+  /** Quantas barbearias já existem — controla a cortesia de lançamento. */
+  tenantCount = 0;
+  async countTenants() {
+    return this.tenantCount;
+  }
+  /** Guarda os params para os testes inspecionarem o que foi gravado. */
+  created?: CreateTenantWithAdminParams;
+  async createTenantWithAdmin(p: CreateTenantWithAdminParams) {
+    this.created = p;
     return { tenantId: 't-new', userId: 'u-new' };
   }
   async findPublicBySlug() {
@@ -55,10 +65,20 @@ const onboardInput = {
 describe('TenantService (repositório em memória)', () => {
   let repo: FakeTenantRepository;
   let service: TenantService;
+  let billingOriginal: boolean;
 
   beforeEach(() => {
     repo = new FakeTenantRepository();
     service = new TenantService(repo);
+
+    // `BILLING_ENABLED` depende de NODE_ENV (falso em test). Cada teste declara
+    // o valor que exercita, e o afterEach devolve o original.
+    billingOriginal = env.BILLING_ENABLED;
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    env.BILLING_ENABLED = billingOriginal;
   });
 
   it('onboardSaaS rejeita slug já existente (400)', async () => {
@@ -67,9 +87,69 @@ describe('TenantService (repositório em memória)', () => {
   });
 
   it('onboardSaaS cria tenant + admin e devolve os ids', async () => {
+    env.BILLING_ENABLED = true;
+    repo.tenantCount = 5; // vagas de lançamento esgotadas: fluxo pago normal
     const result = await service.onboardSaaS(onboardInput);
-    expect(result).toMatchObject({ success: true, tenantId: 't-new', userId: 'u-new' });
+    expect(result).toMatchObject({
+      success: true,
+      tenantId: 't-new',
+      userId: 'u-new',
+      billingRequired: true,
+    });
     expect(result.payment).not.toBeNull();
+  });
+
+  it.each([0, 1, 4])(
+    'onboardSaaS dá 3 meses de cortesia quando já existem %i barbearias',
+    async (existentes) => {
+      env.BILLING_ENABLED = true;
+      repo.tenantCount = existentes;
+
+      const result = await service.onboardSaaS(onboardInput);
+
+      expect(result.billingRequired).toBe(false);
+      expect(result.payment).toBeNull();
+      expect(result.trialMonths).toBe(3);
+      // Não pode gerar cobrança para quem está em cortesia.
+      expect(asaasService.createPixPayment).not.toHaveBeenCalled();
+
+      // A data gravada é ~3 meses à frente (tolerância de 1 dia).
+      const gravado = repo.created?.trialEndsAt as Date;
+      const esperado = new Date();
+      esperado.setMonth(esperado.getMonth() + 3);
+      expect(Math.abs(gravado.getTime() - esperado.getTime())).toBeLessThan(24 * 60 * 60 * 1000);
+      expect(result.trialEndsAt).toBe(gravado.toISOString());
+    },
+  );
+
+  it('onboardSaaS cobra a partir da 6ª barbearia', async () => {
+    env.BILLING_ENABLED = true;
+    repo.tenantCount = 5;
+
+    const result = await service.onboardSaaS(onboardInput);
+
+    expect(result.billingRequired).toBe(true);
+    expect(result.payment).not.toBeNull();
+    expect(result.trialEndsAt).toBeNull();
+    expect(result.trialMonths).toBeNull();
+    expect(repo.created?.trialEndsAt).toBeNull();
+    expect(asaasService.createPixPayment).toHaveBeenCalled();
+  });
+
+  it('onboardSaaS dispensa a cobrança quando BILLING_ENABLED está desligada', async () => {
+    env.BILLING_ENABLED = false;
+    repo.tenantCount = 5; // sem cortesia: quem dispensa aqui é a flag de ambiente
+    const result = await service.onboardSaaS(onboardInput);
+    expect(result).toMatchObject({
+      success: true,
+      tenantId: 't-new',
+      userId: 'u-new',
+      billingRequired: false,
+    });
+    expect(result.payment).toBeNull();
+    // O Asaas não pode ser tocado: é justamente essa dependência que o modo dispensa.
+    expect(asaasService.createCustomer).not.toHaveBeenCalled();
+    expect(asaasService.createPixPayment).not.toHaveBeenCalled();
   });
 
   it('updateMyTenant rejeita slug em uso por outro (409)', async () => {

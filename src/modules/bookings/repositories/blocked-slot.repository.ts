@@ -4,7 +4,7 @@ import { getBrazilianYMD, getBrazilianDayOfWeek } from '../../../shared/utils/ti
 
 export interface CreateBlockedSlotData {
   tenantId: string;
-  barberId: string;
+  barberProfileId: string;
   date?: string;
   startTime: string;
   endTime: string;
@@ -18,7 +18,7 @@ export class BlockedSlotRepository {
     return await prisma.blockedSlot.create({
       data: {
         tenant_id: data.tenantId,
-        barber_profile_id: data.barberId,
+        barber_profile_id: data.barberProfileId,
         // LAN-A3: âncora ao meio-dia BR (-03:00) para que o dia da data específica
         // seja o mesmo dia percebido pela barbearia (evita virada de data em UTC).
         date: data.date ? new Date(`${data.date}T12:00:00.000-03:00`) : null,
@@ -54,6 +54,22 @@ export class BlockedSlotRepository {
     return await prisma.blockedSlot.delete({
       where: { id }
     }).catch(() => null);
+  }
+
+  async findManagedById(id: string, tenantId: string) {
+    return prisma.blockedSlot.findFirst({
+      where: { id, tenant_id: tenantId },
+      include: {
+        barber_profile: { select: { user_id: true } },
+      },
+    });
+  }
+
+  async deleteManaged(id: string, tenantId: string) {
+    const result = await prisma.blockedSlot.deleteMany({
+      where: { id, tenant_id: tenantId },
+    });
+    return result.count > 0;
   }
 }
 

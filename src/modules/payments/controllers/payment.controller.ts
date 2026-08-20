@@ -1,77 +1,44 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { prisma } from '../../../shared/plugins/prisma';
 import { asaasService } from '../services/asaas.service';
 import { mercadoPagoService } from '../services/mercadopago.service';
 import { env } from '../../../config/env';
 import { verifyMercadoPagoSignature } from '../utils/mp-signature';
-
-// Normaliza o método de pagamento do Payment para o enum de Transaction.
-function normalizePaymentMethod(method?: string | null): string {
-  const upper = method?.toUpperCase();
-  return ['CASH', 'PIX', 'CREDIT_CARD', 'DEBIT_CARD'].includes(upper || '') ? upper! : 'OTHER';
-}
+import { decrypt } from '../../../shared/utils/crypto';
+import {
+  IPaymentRepository,
+  paymentRepository,
+  PaymentRecord,
+} from '../repositories/payment.repository';
 
 export class PaymentController {
+  // Injeção do repositório (DIP). O default usa a impl Prisma; testes injetam fake.
+  constructor(private readonly repo: IPaymentRepository = paymentRepository) {}
 
   /**
-   * Lógica compartilhada entre os webhooks (Asaas e Mercado Pago) após a
-   * validação reversa (zero-trust) ter determinado o status REAL do pagamento.
-   *
-   * - APPROVED: Payment→APPROVED, Booking→CONFIRMED e cria a Transaction INCOME
-   *   (entrada de caixa). A comissão NÃO entra aqui — fonte única é o
-   *   CommissionLedger no checkout (finalizeBooking). Ver LAN-A7.
-   * - REFUNDED: Payment→REFUNDED e Booking→CANCELLED.
-   *
-   * Tudo numa $transaction para atomicidade. `gatewayLabel` só compõe a
-   * descrição da Transaction (ex.: "Asaas" / "Mercado Pago").
+   * Aplica a transição determinada pela validação reversa (zero-trust):
+   *  - APPROVED: Payment→APPROVED, Booking→CONFIRMED, +Transaction INCOME.
+   *  - REFUNDED: Payment→REFUNDED, Booking→CANCELLED.
+   * A atomicidade ($transaction) vive no repositório. A comissão NÃO entra aqui
+   * (fonte única = CommissionLedger no checkout — LAN-A7). `gatewayLabel` compõe
+   * a descrição da Transaction.
    */
   private async processPaymentConfirmation(
-    paymentRecord: {
-      id: string;
-      tenant_id: string;
-      booking_id: string;
-      amount: unknown;
-      payment_method?: string | null;
-    },
+    paymentRecord: PaymentRecord,
     realStatus: 'APPROVED' | 'REFUNDED',
     gatewayLabel: string,
   ): Promise<void> {
     if (realStatus === 'APPROVED') {
-      await prisma.$transaction(async (tx) => {
-        await tx.payment.update({
-          where: { id: paymentRecord.id },
-          data: { status: 'APPROVED' },
-        });
-
-        await tx.booking.update({
-          where: { id: paymentRecord.booking_id },
-          data: { status: 'CONFIRMED' },
-        });
-
-        await tx.transaction.create({
-          data: {
-            tenant_id: paymentRecord.tenant_id,
-            type: 'INCOME',
-            amount: paymentRecord.amount as never,
-            payment_method: normalizePaymentMethod(paymentRecord.payment_method) as never,
-            description: `Pgto Agendamento (${gatewayLabel}) - Booking ${paymentRecord.booking_id.substring(0, 6)}`,
-          },
-        });
+      await this.repo.approve({
+        paymentId: paymentRecord.id,
+        bookingId: paymentRecord.booking_id,
+        tenantId: paymentRecord.tenant_id,
+        amount: paymentRecord.amount,
+        paymentMethod: paymentRecord.payment_method ?? '',
+        gatewayLabel,
       });
       return;
     }
-
-    // REFUNDED
-    await prisma.$transaction(async (tx) => {
-      await tx.payment.update({
-        where: { id: paymentRecord.id },
-        data: { status: 'REFUNDED' },
-      });
-      await tx.booking.update({
-        where: { id: paymentRecord.booking_id },
-        data: { status: 'CANCELLED' },
-      });
-    });
+    await this.repo.refund(paymentRecord.id, paymentRecord.booking_id);
   }
 
   // Rota pública de Webhook chamada pelo Asaas (Zero-Trust Model)
@@ -89,15 +56,8 @@ export class PaymentController {
 
     // 1. Procurar o Pagamento no nosso Banco usando Prisma
     // IMPORTANTE: Como é um webhook externo, não temos o tenantId no Header.
-    // O Prisma fará uma busca global aqui, por isso não usamos o tenantStorage neste controller.
-    const paymentRecord = await prisma.payment.findFirst({
-      where: { gateway_transaction_id: paymentId },
-      include: {
-        tenant: true
-        // booking.items não é mais incluído: a comissão do barbeiro tem
-        // fonte única = CommissionLedger no checkout (finalizeBooking). Ver LAN-A7.
-      }
-    });
+    // Busca GLOBAL (webhook externo, sem tenantStorage). O repo inclui o tenant.
+    const paymentRecord = await this.repo.findByGatewayTransactionId(paymentId);
 
     if (!paymentRecord) {
       // Ignora silenciosamente para o Asaas não ficar retentando em loop eterno
@@ -107,8 +67,7 @@ export class PaymentController {
     // 2. Validação Reversa (Zero-Trust)
     // Vamos ignorar o payload do Asaas e perguntar diretamente para a API oficial do Asaas o status real.
     try {
-      const asaasApiKey = paymentRecord.tenant.asaas_wallet_id || undefined;
-      const realPaymentStatus = await asaasService.getPaymentStatus(paymentId, asaasApiKey);
+      const realPaymentStatus = await asaasService.getPaymentStatus(paymentId);
 
       // 3. Máquina de Estado do Pagamento (lógica compartilhada com o webhook MP).
       if (realPaymentStatus.status === 'RECEIVED' || realPaymentStatus.status === 'CONFIRMED') {
@@ -191,16 +150,19 @@ export class PaymentController {
       );
     }
 
-    // 3. Procurar o Pagamento no nosso Banco (busca GLOBAL, sem tenantStorage —
-    // é webhook externo, igual o webhookAsaas faz).
-    const paymentRecord = await prisma.payment.findFirst({
-      where: { gateway_transaction_id: paymentId },
-      include: {
-        tenant: true,
-        // booking.items não é mais incluído: a comissão do barbeiro tem
-        // fonte única = CommissionLedger no checkout (finalizeBooking). Ver LAN-A7.
-      },
-    });
+    // 3. Busca GLOBAL do pagamento (webhook externo, sem tenantStorage).
+    let paymentRecord = await this.repo.findByGatewayTransactionId(paymentId);
+
+    // Checkout Pro cria primeiro uma preferência; o webhook posterior carrega o
+    // id do pagamento real. A notification_url inclui bookingId para reconciliar
+    // os dois identificadores sem confiar em valor ou status vindos do payload.
+    const bookingId = typeof query.bookingId === 'string' ? query.bookingId : undefined;
+    if (!paymentRecord && bookingId) {
+      paymentRecord = await this.repo.findPendingByBookingId(bookingId);
+      if (paymentRecord) {
+        await this.repo.attachGatewayTransaction(paymentRecord.id, paymentId);
+      }
+    }
 
     if (!paymentRecord) {
       // Ignora silenciosamente para o MP não ficar re-tentando em loop eterno.
@@ -217,11 +179,13 @@ export class PaymentController {
     // 5. Validação Reversa (Zero-Trust): ignoramos o payload do MP e perguntamos
     // à API oficial do MP o status REAL, usando o access token do tenant dono.
     try {
-      const accessToken = paymentRecord.tenant.mp_access_token;
-      if (!accessToken) {
+      const storedToken = paymentRecord.tenant.mp_access_token;
+      if (!storedToken) {
         req.log.error({ tenantId: paymentRecord.tenant_id }, '[MP Webhook] Tenant sem mp_access_token.');
         return reply.status(500).send({ message: 'Tenant sem credencial do Mercado Pago' });
       }
+      // SEC-6-1: cifrado em repouso (decrypt() passa valores legados adiante).
+      const accessToken = decrypt(storedToken);
 
       const realPaymentStatus = await mercadoPagoService.getPaymentStatus(paymentId, accessToken);
 
@@ -232,6 +196,9 @@ export class PaymentController {
       } else if (realPaymentStatus.status === 'REFUNDED') {
         await this.processPaymentConfirmation(paymentRecord, 'REFUNDED', 'Mercado Pago');
         req.log.info({ paymentId }, '[MP Webhook] Pagamento estornado.');
+      } else if (realPaymentStatus.status === 'FAILED') {
+        await this.repo.fail(paymentRecord.id);
+        req.log.info({ paymentId }, '[MP Webhook] Pagamento recusado/cancelado.');
       } else {
         req.log.info({ paymentId, status: realPaymentStatus.status }, '[MP Webhook] Aguardando status final.');
       }

@@ -1,16 +1,16 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BookingService } from './booking.service';
-import { AppError } from '../../../shared/errors/AppError';
-import { prisma } from '../../../shared/plugins/prisma';
-import { blockedSlotRepository } from '../repositories/blocked-slot.repository';
-import { mercadoPagoService } from '../../payments/services/mercadopago.service';
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { BookingService } from "./booking.service";
+import { AppError } from "../../../shared/errors/AppError";
+import { prisma } from "../../../shared/plugins/prisma";
+import { blockedSlotRepository } from "../repositories/blocked-slot.repository";
+import { mercadoPagoService } from "../../payments/services/mercadopago.service";
 
 // Mock do Prisma (client estendido usado pelo service)
 // LAN-C2: create agora roda o recheck de conflito + booking.create dentro de
 // prisma.$transaction(cb). O mock executa o callback passando o PRÓPRIO mock como `tx`,
 // de modo que tx.bookingItem/tx.booking reutilizam os mesmos stubs (mesmo padrão do
 // checkout.service.spec). Isso também permite asseverar que a transação foi usada.
-vi.mock('../../../shared/plugins/prisma', () => {
+vi.mock("../../../shared/plugins/prisma", () => {
   const prismaMock: any = {
     catalogItem: {
       findFirst: vi.fn(),
@@ -43,14 +43,14 @@ vi.mock('../../../shared/plugins/prisma', () => {
 });
 
 // Mock do repositório de bloqueios (usado no create para rejeitar horários bloqueados)
-vi.mock('../repositories/blocked-slot.repository', () => ({
+vi.mock("../repositories/blocked-slot.repository", () => ({
   blockedSlotRepository: {
     findByBarberAndDate: vi.fn(),
   },
 }));
 
 // Mock do gateway Mercado Pago (pagamento PIX do cliente — LAN-A5).
-vi.mock('../../payments/services/mercadopago.service', () => ({
+vi.mock("../../payments/services/mercadopago.service", () => ({
   mercadoPagoService: {
     createPixPayment: vi.fn(),
   },
@@ -60,42 +60,45 @@ const mockedPrisma = vi.mocked(prisma, true);
 const mockedBlockedSlotRepository = vi.mocked(blockedSlotRepository, true);
 const mockedMercadoPago = vi.mocked(mercadoPagoService, true);
 
-const TENANT_ID = 'tenant-1';
+const TENANT_ID = "tenant-1";
 
 const validData = {
-  serviceId: 'service-id',
-  barberId: 'barber-id',
-  customerName: 'Customer Name',
-  customerPhone: '11999999999',
-  date: '2026-02-03',
-  time: '14:00',
+  serviceId: "service-id",
+  barberId: "barber-id",
+  customerName: "Customer Name",
+  customerPhone: "11999999999",
+  date: "2026-02-03",
+  time: "14:00",
 };
 
 const mockService = {
-  id: 'service-id',
+  id: "service-id",
   tenant_id: TENANT_ID,
-  type: 'SERVICE',
-  name: 'Corte',
+  type: "SERVICE",
+  name: "Corte",
   base_price: 50,
   duration_minutes: 30,
 };
 
 const mockBarber = {
-  id: 'barber-id',
+  id: "barber-id",
   tenant_id: TENANT_ID,
-  role: 'BARBER',
-  name: 'Barber Name',
+  role: "BARBER",
+  name: "Barber Name",
   barber_profile: {
-    id: 'barber-profile-id',
+    id: "barber-profile-id",
     default_commission_rate: 50,
-    asaas_wallet_id: null,
   },
 };
 
 // Constrói um bookingItem no formato que getBusyIntervals espera (booking com
 // start_time/end_time como instantes BR + client). As horas são interpretadas no fuso
 // da barbearia (America/Sao_Paulo, -03:00), coerente com o restante do módulo.
-function bookingItemAt(startHHmm: string, endHHmm: string, clientName = 'Other Client') {
+function bookingItemAt(
+  startHHmm: string,
+  endHHmm: string,
+  clientName = "Other Client",
+) {
   return {
     id: `item-${startHHmm}`,
     booking: {
@@ -106,7 +109,7 @@ function bookingItemAt(startHHmm: string, endHHmm: string, clientName = 'Other C
   };
 }
 
-describe('BookingService', () => {
+describe("BookingService", () => {
   let bookingService: BookingService;
 
   beforeEach(() => {
@@ -116,15 +119,19 @@ describe('BookingService', () => {
     // início desse dia BR, ANTES do horário 14:00 das fixtures, para que os
     // slots do teste caiam no futuro relativo ao relógio congelado.
     vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-02-03T00:05:00.000-03:00'));
+    vi.setSystemTime(new Date("2026-02-03T00:05:00.000-03:00"));
     bookingService = new BookingService();
     // Por padrão, nenhum bloqueio na agenda (testes que precisam sobrescrevem).
-    mockedBlockedSlotRepository.findByBarberAndDate.mockResolvedValue([] as any);
+    mockedBlockedSlotRepository.findByBarberAndDate.mockResolvedValue(
+      [] as any,
+    );
     // Por padrão, agenda vazia de bookings (getBusyIntervals via findMany).
     mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
     // $transaction reexecuta o callback com o próprio mock como tx (vi.clearAllMocks
     // limpa a implementação definida no factory, então reponta aqui).
-    (mockedPrisma.$transaction as any).mockImplementation((cb: any) => cb(mockedPrisma));
+    (mockedPrisma.$transaction as any).mockImplementation((cb: any) =>
+      cb(mockedPrisma),
+    );
   });
 
   afterEach(() => {
@@ -133,22 +140,22 @@ describe('BookingService', () => {
     vi.useRealTimers();
   });
 
-  describe('create', () => {
-    it('should create a booking successfully when there is no conflict', async () => {
+  describe("create", () => {
+    it("should create a booking successfully when there is no conflict", async () => {
       const mockCustomer = {
-        id: 'customer-id',
+        id: "customer-id",
         tenant_id: TENANT_ID,
-        role: 'CLIENT',
+        role: "CLIENT",
         name: validData.customerName,
         phone: validData.customerPhone,
         email: null,
       };
 
       const mockCreatedBooking = {
-        id: 'booking-id',
+        id: "booking-id",
         tenant_id: TENANT_ID,
         client_id: mockCustomer.id,
-        status: 'PENDING_PAYMENT',
+        status: "PENDING_PAYMENT",
         client: mockCustomer,
         items: [],
       };
@@ -174,12 +181,12 @@ describe('BookingService', () => {
     // dentro de prisma.$transaction para reduzir a janela de corrida (double-booking).
     // Não é possível reproduzir a corrida real em unit test; asseveramos que a
     // atomicidade está em uso e que o create ocorre DENTRO da transação.
-    it('should run the conflict recheck and booking.create inside a $transaction (LAN-C2)', async () => {
+    it("should run the conflict recheck and booking.create inside a $transaction (LAN-C2)", async () => {
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
-      mockedPrisma.user.create.mockResolvedValue({ id: 'customer-id' } as any);
+      mockedPrisma.user.create.mockResolvedValue({ id: "customer-id" } as any);
       mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
 
       // booking.create só é considerado válido se chamado enquanto a transação corre.
@@ -194,7 +201,7 @@ describe('BookingService', () => {
       });
       mockedPrisma.booking.create.mockImplementation((() => {
         expect(insideTransaction).toBe(true);
-        return Promise.resolve({ id: 'booking-id' });
+        return Promise.resolve({ id: "booking-id" });
       }) as any);
 
       await bookingService.create(TENANT_ID, validData as any);
@@ -207,12 +214,12 @@ describe('BookingService', () => {
       ).toBeGreaterThanOrEqual(2);
     });
 
-    it('should reuse an existing customer instead of creating a new one', async () => {
+    it("should reuse an existing customer instead of creating a new one", async () => {
       const existingCustomer = {
-        id: 'existing-customer-id',
+        id: "existing-customer-id",
         tenant_id: TENANT_ID,
-        role: 'CLIENT',
-        name: 'Existing',
+        role: "CLIENT",
+        name: "Existing",
         phone: validData.customerPhone,
         email: null,
       };
@@ -222,7 +229,9 @@ describe('BookingService', () => {
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(existingCustomer as any);
       mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
-      mockedPrisma.booking.create.mockResolvedValue({ id: 'booking-id' } as any);
+      mockedPrisma.booking.create.mockResolvedValue({
+        id: "booking-id",
+      } as any);
 
       await bookingService.create(TENANT_ID, validData as any);
 
@@ -230,28 +239,28 @@ describe('BookingService', () => {
       expect(mockedPrisma.booking.create).toHaveBeenCalledTimes(1);
     });
 
-    it('should throw AppError 404 when service is not found', async () => {
+    it("should throw AppError 404 when service is not found", async () => {
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(null as any);
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toMatchObject({ statusCode: 404 });
 
       expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
     });
 
-    it('should throw AppError 404 when barber is not found', async () => {
+    it("should throw AppError 404 when barber is not found", async () => {
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst.mockResolvedValueOnce(null as any);
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toMatchObject({ statusCode: 404 });
 
       expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
     });
 
-    it('should throw AppError 404 when barber has no barber_profile', async () => {
+    it("should throw AppError 404 when barber has no barber_profile", async () => {
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst.mockResolvedValueOnce({
         ...mockBarber,
@@ -259,33 +268,34 @@ describe('BookingService', () => {
       } as any);
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toMatchObject({ statusCode: 404 });
     });
 
-    it('should throw AppError 409 when the time slot is already occupied', async () => {
+    it("should throw AppError 409 when the time slot is already occupied", async () => {
       // Booking existente 14:00–14:30 BR colide com o novo agendamento das 14:00.
-      const conflicting = bookingItemAt('14:00', '14:30', 'Other Client');
+      const conflicting = bookingItemAt("14:00", "14:30", "Other Client");
 
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       // findFirst é chamado para o barbeiro e depois para o cliente; o barbeiro
       // deve ser sempre resolvido, então usamos uma implementação por argumentos.
       mockedPrisma.user.findFirst.mockImplementation((args: any) => {
-        if (args?.where?.role === 'BARBER') return Promise.resolve(mockBarber) as any;
+        if (args?.where?.role === "BARBER")
+          return Promise.resolve(mockBarber) as any;
         return Promise.resolve(null) as any;
       });
       mockedPrisma.user.create.mockResolvedValue({
-        id: 'customer-id',
+        id: "customer-id",
         name: validData.customerName,
       } as any);
       mockedPrisma.bookingItem.findMany.mockResolvedValue([conflicting] as any);
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toMatchObject({ statusCode: 409 });
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toThrow(/já está ocupado/);
 
       expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
@@ -294,46 +304,53 @@ describe('BookingService', () => {
     // V1-S6-0 / LAN-B5: sobreposição parcial. Existente 13:45–14:15 vs. novo 14:00–14:30.
     // A checagem unificada (getBusyIntervals + intervalsOverlap em minutos do dia BR)
     // detecta a sobreposição mesmo quando o existente COMEÇA antes do novo agendamento.
-    it('should throw AppError 409 on partial overlap (existing 13:45-14:15 vs new 14:00)', async () => {
-      const conflicting = bookingItemAt('13:45', '14:15', 'Other Client');
+    it("should throw AppError 409 on partial overlap (existing 13:45-14:15 vs new 14:00)", async () => {
+      const conflicting = bookingItemAt("13:45", "14:15", "Other Client");
 
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
       mockedPrisma.user.create.mockResolvedValue({
-        id: 'customer-id',
+        id: "customer-id",
         name: validData.customerName,
       } as any);
       mockedPrisma.bookingItem.findMany.mockResolvedValue([conflicting] as any);
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toMatchObject({ statusCode: 409 });
 
       // A busca de bookings do dia filtra pelo perfil do barbeiro e por status
       // agendável (fora CANCELLED/NO_SHOW). LAN-A3: horários no fuso BR.
-      const whereArg: any = mockedPrisma.bookingItem.findMany.mock.calls[0]?.[0]?.where;
+      const whereArg: any =
+        mockedPrisma.bookingItem.findMany.mock.calls[0]?.[0]?.where;
       expect(whereArg.barber_profile_id).toBe(mockBarber.barber_profile.id);
-      expect(whereArg.booking.status).toEqual({ notIn: ['CANCELLED', 'NO_SHOW'] });
+      expect(whereArg.booking.status).toEqual({
+        notIn: ["CANCELLED", "NO_SHOW"],
+      });
       expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
     });
 
     // LAN-B5: existente que NÃO sobrepõe (15:00–15:30 vs novo 14:00–14:30) deve passar.
     // Garante que getBusyIntervals não gera falso-positivo de conflito.
-    it('should create the booking when an existing booking does not overlap', async () => {
-      const nonOverlapping = bookingItemAt('15:00', '15:30', 'Other Client');
+    it("should create the booking when an existing booking does not overlap", async () => {
+      const nonOverlapping = bookingItemAt("15:00", "15:30", "Other Client");
 
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
       mockedPrisma.user.create.mockResolvedValue({
-        id: 'customer-id',
+        id: "customer-id",
         name: validData.customerName,
       } as any);
-      mockedPrisma.bookingItem.findMany.mockResolvedValue([nonOverlapping] as any);
-      mockedPrisma.booking.create.mockResolvedValue({ id: 'booking-id' } as any);
+      mockedPrisma.bookingItem.findMany.mockResolvedValue([
+        nonOverlapping,
+      ] as any);
+      mockedPrisma.booking.create.mockResolvedValue({
+        id: "booking-id",
+      } as any);
 
       await bookingService.create(TENANT_ID, validData as any);
 
@@ -341,13 +358,13 @@ describe('BookingService', () => {
     });
 
     // V1-S6-1: agendamento sobre um blocked slot deve retornar 409.
-    it('should throw AppError 409 when the time slot is blocked', async () => {
+    it("should throw AppError 409 when the time slot is blocked", async () => {
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
       mockedPrisma.user.create.mockResolvedValue({
-        id: 'customer-id',
+        id: "customer-id",
         name: validData.customerName,
       } as any);
       // Sem conflito de booking existente.
@@ -355,44 +372,43 @@ describe('BookingService', () => {
       // Bloqueio 13:45–14:15 cobre o agendamento das 14:00.
       mockedBlockedSlotRepository.findByBarberAndDate.mockResolvedValue([
         {
-          id: 'block-1',
-          start_time: '13:45',
-          end_time: '14:15',
-          reason: 'Almoço',
+          id: "block-1",
+          start_time: "13:45",
+          end_time: "14:15",
+          reason: "Almoço",
         },
       ] as any);
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toMatchObject({ statusCode: 409 });
 
       await expect(
-        bookingService.create(TENANT_ID, validData as any)
+        bookingService.create(TENANT_ID, validData as any),
       ).rejects.toThrow(/bloqueado/);
 
       // Consulta pelo id do BarberProfile (não pelo user id).
-      expect(mockedBlockedSlotRepository.findByBarberAndDate).toHaveBeenCalledWith(
-        mockBarber.barber_profile.id,
-        expect.any(Date)
-      );
+      expect(
+        mockedBlockedSlotRepository.findByBarberAndDate,
+      ).toHaveBeenCalledWith(mockBarber.barber_profile.id, expect.any(Date));
       expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
     });
 
     // V1-S6-1: bloqueio existente mas fora da janela do agendamento → passa.
-    it('should create the booking when a blocked slot does not overlap', async () => {
+    it("should create the booking when a blocked slot does not overlap", async () => {
       const mockCustomer = {
-        id: 'customer-id',
+        id: "customer-id",
         tenant_id: TENANT_ID,
-        role: 'CLIENT',
+        role: "CLIENT",
         name: validData.customerName,
         phone: validData.customerPhone,
         email: null,
       };
       const mockCreatedBooking = {
-        id: 'booking-id',
+        id: "booking-id",
         tenant_id: TENANT_ID,
         client_id: mockCustomer.id,
-        status: 'PENDING_PAYMENT',
+        status: "PENDING_PAYMENT",
         client: mockCustomer,
         items: [],
       };
@@ -406,9 +422,9 @@ describe('BookingService', () => {
       // Bloqueio 15:00–16:00 não colide com o agendamento 14:00–14:30.
       mockedBlockedSlotRepository.findByBarberAndDate.mockResolvedValue([
         {
-          id: 'block-2',
-          start_time: '15:00',
-          end_time: '16:00',
+          id: "block-2",
+          start_time: "15:00",
+          end_time: "16:00",
           reason: null,
         },
       ] as any);
@@ -424,11 +440,11 @@ describe('BookingService', () => {
     // NO fuso da barbearia (America/Sao_Paulo) é 14:00 — e não 11:00, como acontecia
     // quando a data+hora era interpretada como UTC. Verificamos o instante persistido
     // relendo-o no fuso BR via Intl (independe do fuso do servidor de teste).
-    it('should persist start_time at 14:00 in the barbershop timezone (not shifted to 11:00)', async () => {
+    it("should persist start_time at 14:00 in the barbershop timezone (not shifted to 11:00)", async () => {
       const mockCustomer = {
-        id: 'customer-id',
+        id: "customer-id",
         tenant_id: TENANT_ID,
-        role: 'CLIENT',
+        role: "CLIENT",
         name: validData.customerName,
         phone: validData.customerPhone,
         email: null,
@@ -440,7 +456,9 @@ describe('BookingService', () => {
         .mockResolvedValueOnce(null as any);
       mockedPrisma.user.create.mockResolvedValue(mockCustomer as any);
       mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
-      mockedPrisma.booking.create.mockResolvedValue({ id: 'booking-id' } as any);
+      mockedPrisma.booking.create.mockResolvedValue({
+        id: "booking-id",
+      } as any);
 
       await bookingService.create(TENANT_ID, validData as any);
 
@@ -449,35 +467,35 @@ describe('BookingService', () => {
       const endTime: Date = createArg.data.end_time;
 
       // 14:00 BR == 17:00Z (UTC-03:00).
-      expect(startTime.toISOString()).toBe('2026-02-03T17:00:00.000Z');
+      expect(startTime.toISOString()).toBe("2026-02-03T17:00:00.000Z");
 
       // Relê a hora no fuso da barbearia: deve ser exatamente 14:00 (não 11:00).
-      const brHHmm = new Intl.DateTimeFormat('pt-BR', {
-        timeZone: 'America/Sao_Paulo',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
+      const brHHmm = new Intl.DateTimeFormat("pt-BR", {
+        timeZone: "America/Sao_Paulo",
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
       }).format(startTime);
-      expect(brHHmm).toBe('14:00');
+      expect(brHHmm).toBe("14:00");
 
       // endTime = start + 30min de serviço → 14:30 BR (17:30Z).
-      expect(endTime.toISOString()).toBe('2026-02-03T17:30:00.000Z');
+      expect(endTime.toISOString()).toBe("2026-02-03T17:30:00.000Z");
     });
 
     // ── LAN-A5: pagamento online do cliente via Mercado Pago ──────────────
     const mockCustomerWithEmail = {
-      id: 'customer-id',
+      id: "customer-id",
       tenant_id: TENANT_ID,
-      role: 'CLIENT',
+      role: "CLIENT",
       name: validData.customerName,
       phone: validData.customerPhone,
-      email: 'cliente@example.com',
+      email: "cliente@example.com",
     };
     const mockCreatedBooking = {
-      id: 'booking-id',
+      id: "booking-id",
       tenant_id: TENANT_ID,
-      client_id: 'customer-id',
-      status: 'PENDING_PAYMENT',
+      client_id: "customer-id",
+      status: "PENDING_PAYMENT",
       client: mockCustomerWithEmail,
       items: [],
     };
@@ -491,74 +509,21 @@ describe('BookingService', () => {
       mockedPrisma.booking.create.mockResolvedValue(mockCreatedBooking as any);
     }
 
-    it('should generate a MERCADO_PAGO PIX payment when payNow=true and tenant has mp_access_token', async () => {
+    it("should never create payment during booking, even if a legacy client sends payNow", async () => {
       primeSuccessfulCreate();
-      mockedPrisma.tenant.findUnique.mockResolvedValue({
-        id: TENANT_ID,
-        mp_access_token: 'TENANT-MP-TOKEN',
-      } as any);
-      mockedMercadoPago.createPixPayment.mockResolvedValue({
-        encodedImage: 'BASE64_QR',
-        payload: 'PIX-COPIA-E-COLA',
-        transactionId: 'mp-tx-123',
-      } as any);
-      mockedPrisma.payment.create.mockResolvedValue({ id: 'payment-id' } as any);
 
       const result = await bookingService.create(TENANT_ID, {
         ...validData,
         payNow: true,
       } as any);
 
-      // Chamou o gateway com os dados corretos.
-      expect(mockedMercadoPago.createPixPayment).toHaveBeenCalledWith(
-        expect.objectContaining({
-          accessToken: 'TENANT-MP-TOKEN',
-          value: 50,
-          description: 'Agendamento Icon: Corte',
-          payerEmail: 'cliente@example.com',
-          externalReference: 'booking-id',
-        })
-      );
-
-      // Persistiu um Payment MERCADO_PAGO / PIX / PENDING ligado ao booking.
-      const paymentArg: any = mockedPrisma.payment.create.mock.calls[0]?.[0];
-      expect(paymentArg.data).toMatchObject({
-        tenant_id: TENANT_ID,
-        booking_id: 'booking-id',
-        gateway_provider: 'MERCADO_PAGO',
-        gateway_transaction_id: 'mp-tx-123',
-        payment_method: 'PIX',
-        status: 'PENDING',
-      });
-
-      // Retorno no formato que o front consome.
-      expect(result.payment).toEqual({
-        encodedImage: 'BASE64_QR',
-        payload: 'PIX-COPIA-E-COLA',
-      });
+      expect(mockedMercadoPago.createPixPayment).not.toHaveBeenCalled();
+      expect(mockedPrisma.payment.create).not.toHaveBeenCalled();
+      expect(result.payment).toBeNull();
       expect(result.booking).toEqual(mockCreatedBooking);
     });
 
-    it('should throw AppError 400 when payNow=true but the tenant has no mp_access_token', async () => {
-      primeSuccessfulCreate();
-      mockedPrisma.tenant.findUnique.mockResolvedValue({
-        id: TENANT_ID,
-        mp_access_token: null,
-      } as any);
-
-      await expect(
-        bookingService.create(TENANT_ID, { ...validData, payNow: true } as any)
-      ).rejects.toMatchObject({ statusCode: 400 });
-
-      await expect(
-        bookingService.create(TENANT_ID, { ...validData, payNow: true } as any)
-      ).rejects.toThrow(/não configurou pagamentos online/);
-
-      expect(mockedMercadoPago.createPixPayment).not.toHaveBeenCalled();
-      expect(mockedPrisma.payment.create).not.toHaveBeenCalled();
-    });
-
-    it('should NOT create any payment when payNow is false/absent', async () => {
+    it("should NOT create any payment when payNow is false/absent", async () => {
       primeSuccessfulCreate();
 
       const result = await bookingService.create(TENANT_ID, validData as any);
@@ -571,23 +536,23 @@ describe('BookingService', () => {
   });
 
   // ── LAN-C5: política de cancelamento + no-show ─────────────────────────
-  describe('updateStatus', () => {
-    const BOOKING_ID = 'booking-1';
+  describe("updateStatus", () => {
+    const BOOKING_ID = "booking-1";
 
     // Booking base: começa daqui a `hoursFromNow` horas, com o depósito informado.
     function bookingStartingIn(hoursFromNow: number, overrides: any = {}) {
       return {
         id: BOOKING_ID,
         tenant_id: TENANT_ID,
-        client_id: 'client-1',
+        client_id: "client-1",
         start_time: new Date(Date.now() + hoursFromNow * 60 * 60 * 1000),
         deposit_paid: 0,
-        status: 'CONFIRMED',
+        status: "CONFIRMED",
         ...overrides,
       };
     }
 
-    it('cancelamento no prazo (faltam mais horas que a política) → withinPolicy true, depositForfeited false', async () => {
+    it("cancelamento no prazo (faltam mais horas que a política) → withinPolicy true, depositForfeited false", async () => {
       // Política 2h; faltam 5h → dentro da política. Há depósito, mas não é retido.
       mockedPrisma.booking.findFirst.mockResolvedValue(
         bookingStartingIn(5, { deposit_paid: 50 }) as any,
@@ -598,21 +563,25 @@ describe('BookingService', () => {
       } as any);
       mockedPrisma.booking.update.mockResolvedValue({
         id: BOOKING_ID,
-        status: 'CANCELLED',
+        status: "CANCELLED",
       } as any);
 
-      const result = await bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'cancelled');
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "cancelled",
+      );
 
       expect(result.withinPolicy).toBe(true);
       expect(result.depositForfeited).toBe(false);
-      expect(result.booking).toMatchObject({ status: 'CANCELLED' });
+      expect(result.booking).toMatchObject({ status: "CANCELLED" });
       expect(mockedPrisma.booking.update).toHaveBeenCalledWith({
         where: { id: BOOKING_ID },
-        data: { status: 'CANCELLED' },
+        data: { status: "CANCELLED" },
       });
     });
 
-    it('cancelamento tardio com depósito → withinPolicy false, depositForfeited true', async () => {
+    it("cancelamento tardio com depósito → withinPolicy false, depositForfeited true", async () => {
       // Política 2h; falta 1h → fora da política. Depósito > 0 → sinal retido.
       mockedPrisma.booking.findFirst.mockResolvedValue(
         bookingStartingIn(1, { deposit_paid: 50 }) as any,
@@ -623,10 +592,14 @@ describe('BookingService', () => {
       } as any);
       mockedPrisma.booking.update.mockResolvedValue({
         id: BOOKING_ID,
-        status: 'CANCELLED',
+        status: "CANCELLED",
       } as any);
 
-      const result = await bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'cancelled');
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "cancelled",
+      );
 
       expect(result.withinPolicy).toBe(false);
       expect(result.depositForfeited).toBe(true);
@@ -634,7 +607,7 @@ describe('BookingService', () => {
       expect(mockedPrisma.booking.update).toHaveBeenCalledTimes(1);
     });
 
-    it('cancelamento tardio SEM depósito → withinPolicy false, depositForfeited false', async () => {
+    it("cancelamento tardio SEM depósito → withinPolicy false, depositForfeited false", async () => {
       mockedPrisma.booking.findFirst.mockResolvedValue(
         bookingStartingIn(1, { deposit_paid: 0 }) as any,
       );
@@ -644,68 +617,82 @@ describe('BookingService', () => {
       } as any);
       mockedPrisma.booking.update.mockResolvedValue({
         id: BOOKING_ID,
-        status: 'CANCELLED',
+        status: "CANCELLED",
       } as any);
 
-      const result = await bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'cancelled');
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "cancelled",
+      );
 
       expect(result.withinPolicy).toBe(false);
       expect(result.depositForfeited).toBe(false);
     });
 
-    it('NO_SHOW com client_id → incrementa user.no_show_count atomicamente', async () => {
+    it("NO_SHOW com client_id → incrementa user.no_show_count atomicamente", async () => {
       mockedPrisma.booking.findFirst.mockResolvedValue(
-        bookingStartingIn(-1, { client_id: 'client-1' }) as any,
+        bookingStartingIn(-1, { client_id: "client-1" }) as any,
       );
       mockedPrisma.booking.update.mockResolvedValue({
         id: BOOKING_ID,
-        status: 'NO_SHOW',
+        status: "NO_SHOW",
       } as any);
-      mockedPrisma.user.update.mockResolvedValue({ id: 'client-1' } as any);
+      mockedPrisma.user.update.mockResolvedValue({ id: "client-1" } as any);
 
-      const result = await bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'no-show');
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "no-show",
+      );
 
       // Rodou dentro de uma transação (atomicidade status + contador).
       expect(mockedPrisma.$transaction).toHaveBeenCalledTimes(1);
       // Incrementou o contador do cliente correto.
       expect(mockedPrisma.user.update).toHaveBeenCalledWith({
-        where: { id: 'client-1' },
+        where: { id: "client-1" },
         data: { no_show_count: { increment: 1 } },
       });
       expect(mockedPrisma.booking.update).toHaveBeenCalledWith({
         where: { id: BOOKING_ID },
-        data: { status: 'NO_SHOW' },
+        data: { status: "NO_SHOW" },
       });
-      expect(result.booking).toMatchObject({ status: 'NO_SHOW' });
+      expect(result.booking).toMatchObject({ status: "NO_SHOW" });
     });
 
-    it('NO_SHOW sem client_id → não tenta incrementar no_show_count', async () => {
+    it("NO_SHOW sem client_id → não tenta incrementar no_show_count", async () => {
       mockedPrisma.booking.findFirst.mockResolvedValue(
         bookingStartingIn(-1, { client_id: null }) as any,
       );
       mockedPrisma.booking.update.mockResolvedValue({
         id: BOOKING_ID,
-        status: 'NO_SHOW',
+        status: "NO_SHOW",
       } as any);
 
-      await bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'no-show');
+      await bookingService.updateStatus(BOOKING_ID, TENANT_ID, "no-show");
 
       expect(mockedPrisma.user.update).not.toHaveBeenCalled();
       expect(mockedPrisma.booking.update).toHaveBeenCalledTimes(1);
     });
 
-    it('transição normal (CONFIRMED) → comportamento inalterado, sem política/no-show', async () => {
-      mockedPrisma.booking.findFirst.mockResolvedValue(bookingStartingIn(5) as any);
+    it("transição normal (CONFIRMED) → comportamento inalterado, sem política/no-show", async () => {
+      mockedPrisma.booking.findFirst.mockResolvedValue(
+        bookingStartingIn(5) as any,
+      );
       mockedPrisma.booking.update.mockResolvedValue({
         id: BOOKING_ID,
-        status: 'CONFIRMED',
+        status: "CONFIRMED",
       } as any);
 
-      const result = await bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'confirmed');
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "confirmed",
+      );
 
       expect(mockedPrisma.booking.update).toHaveBeenCalledWith({
         where: { id: BOOKING_ID },
-        data: { status: 'CONFIRMED' },
+        data: { status: "CONFIRMED" },
       });
       // Não consulta política nem mexe no contador de no-show.
       expect(mockedPrisma.tenant.findUnique).not.toHaveBeenCalled();
@@ -714,19 +701,59 @@ describe('BookingService', () => {
       expect(result.depositForfeited).toBe(false);
     });
 
-    it('status inválido → AppError 400', async () => {
+    it("status inválido → AppError 400", async () => {
       await expect(
-        bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'bogus'),
+        bookingService.updateStatus(BOOKING_ID, TENANT_ID, "bogus"),
       ).rejects.toMatchObject({ statusCode: 400 });
       expect(mockedPrisma.booking.update).not.toHaveBeenCalled();
     });
 
-    it('booking inexistente → AppError 404', async () => {
+    it("booking inexistente → AppError 404", async () => {
       mockedPrisma.booking.findFirst.mockResolvedValue(null as any);
       await expect(
-        bookingService.updateStatus(BOOKING_ID, TENANT_ID, 'cancelled'),
+        bookingService.updateStatus(BOOKING_ID, TENANT_ID, "cancelled"),
       ).rejects.toMatchObject({ statusCode: 404 });
       expect(mockedPrisma.booking.update).not.toHaveBeenCalled();
+    });
+  });
+
+  // A grade do painel manda serviceId='any'. Como `id` é uuid no Postgres, tocar o
+  // banco com essa string derrubava a rota de availability com 500 (P2007) — e o
+  // front, no catch, pintava TODOS os horários como "Bloqueado".
+  describe("getServiceDuration", () => {
+    it("não consulta o banco com serviceId='any' e devolve a duração padrão", async () => {
+      const duration = await bookingService.getServiceDuration(
+        "any",
+        TENANT_ID,
+      );
+
+      expect(duration).toBe(30);
+      expect(mockedPrisma.catalogItem.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("usa a duração real quando o serviceId é um uuid existente", async () => {
+      mockedPrisma.catalogItem.findFirst.mockResolvedValue({
+        duration_minutes: 45,
+      } as any);
+
+      const duration = await bookingService.getServiceDuration(
+        "4d1ff803-33a3-4bb0-964a-079511a6adcc",
+        TENANT_ID,
+      );
+
+      expect(duration).toBe(45);
+      expect(mockedPrisma.catalogItem.findFirst).toHaveBeenCalled();
+    });
+
+    it("cai na duração padrão quando o uuid é válido mas não existe", async () => {
+      mockedPrisma.catalogItem.findFirst.mockResolvedValue(null as any);
+
+      const duration = await bookingService.getServiceDuration(
+        "00000000-0000-0000-0000-000000000000",
+        TENANT_ID,
+      );
+
+      expect(duration).toBe(30);
     });
   });
 });

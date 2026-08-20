@@ -1,0 +1,55 @@
+# syntax=docker/dockerfile:1.7
+
+ARG NODE_VERSION=22
+FROM node:${NODE_VERSION}-bookworm-slim AS base
+
+ENV NODE_ENV=production
+ENV PORT=3333
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+
+RUN corepack enable \
+    && corepack prepare pnpm@10.24.0 --activate \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates dumb-init openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+
+FROM base AS installer
+
+WORKDIR /app
+RUN chown node:node /app
+USER node
+
+COPY --chown=node:node package.json pnpm-lock.yaml ./
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store,uid=1000,gid=1000 \
+    pnpm install --prod --frozen-lockfile
+
+COPY --chown=node:node prisma ./prisma
+COPY --chown=node:node prisma.config.ts ./prisma.config.ts
+RUN pnpm prisma:generate
+
+
+FROM base AS runner
+
+WORKDIR /app
+
+# Copiar de um estágio limpo impede que o store temporário do pnpm aumente a
+# imagem final. cp -a preserva os hardlinks da estrutura do pnpm.
+RUN --mount=from=installer,source=/app,target=/source \
+    cp -a /source/package.json /source/pnpm-lock.yaml /source/node_modules \
+      /source/prisma /source/prisma.config.ts /app/ \
+    && chown -R node:node /app
+
+COPY --chown=node:node dist ./dist
+
+USER node
+
+EXPOSE 3333
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 3333}/health/ready`).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["dumb-init", "--"]
+CMD ["node", "dist/server.js"]

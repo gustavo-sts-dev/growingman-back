@@ -94,17 +94,28 @@ model Tenant {
   stat_clients              String?  @db.VarChar(20)
   stat_rating               String?  @db.VarChar(20)
   stat_experience           String?  @db.VarChar(20)
+  // Editor visual: estrutura validada da página (ordem, visibilidade e hero).
+  // Nullable preserva exatamente o comportamento dos tenants criados antes do editor.
+  site_layout               Json?    @db.JsonB
 
   plan_tier                 String   @default("STARTER") @db.VarChar(20)
+  // Fim do período de cortesia. Preenchido no onboarding para as primeiras
+  // barbearias da promoção de lançamento; null para quem entra pagando.
+  // Enquanto estiver no futuro, não há cobrança da assinatura.
+  trial_ends_at             DateTime? @db.Timestamptz()
   is_active                 Boolean  @default(true)
   stripe_account_id         String?  @db.VarChar(255)
-  asaas_wallet_id           String?  @db.VarChar(255)
   // Credenciais Mercado Pago do DONO da barbearia (pagamento do cliente/corte).
   // Nullable: nem todo tenant terá pagamento online (PIX) ativo.
   // TODO(SEC-6-1): mp_access_token é um SEGREDO e deve ser CIFRADO em repouso
   // (não guardar em plaintext). Por ora armazenado como VarChar até a trilha de cripto.
   mp_access_token           String?  @db.VarChar(255)
   mp_user_id                String?  @db.VarChar(255)
+  // OAuth: o access_token do MP EXPIRA (~180 dias). Sem o refresh_token a conexão
+  // morre e o dono teria que reconectar na mão. TODO(SEC-6-1) vale em dobro aqui:
+  // o refresh_token é credencial de longa duração — cifrar em repouso.
+  mp_refresh_token          String?  @db.VarChar(255)
+  mp_token_expires_at       DateTime? @db.Timestamptz()
   whatsapp_session_status   String   @default("DISCONNECTED") @db.VarChar(50)
   cancellation_policy_hours Int      @default(2)
 
@@ -175,7 +186,6 @@ model BarberProfile {
   bio                     String? @db.Text
   avatar_url              String? @db.VarChar(1024)
   is_active               Boolean @default(true)
-  asaas_wallet_id         String? @db.VarChar(255)
 
   user           User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
   tenant         Tenant               @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
@@ -195,6 +205,7 @@ model CatalogItem {
   category               String   @db.VarChar(50) // HAIR, BEARD, PRODUCT
   name                   String   @db.VarChar(255)
   description            String?  @db.Text
+  image_url              String?  @db.VarChar(1024)
   base_price             Decimal  @db.Decimal(10, 2)
   duration_minutes       Int      @default(0)
   fidelity_points_earned Int      @default(0)
@@ -309,6 +320,9 @@ model Payment {
   gateway_provider       PaymentGateway @default(ASAAS)
   gateway_transaction_id String?        @db.VarChar(255)
   payment_method         String?        @db.VarChar(50) // PIX, CREDIT_CARD
+  checkout_url           String?        @db.Text
+  pix_payload            String?        @db.Text
+  pix_qr_base64          String?        @db.Text
   amount                 Decimal        @db.Decimal(10, 2)
   status                 PaymentStatus  @default(PENDING)
   created_at             DateTime       @default(now()) @db.Timestamptz()

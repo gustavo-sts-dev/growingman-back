@@ -38,7 +38,7 @@ export class BarberService {
       phone: barber.phone,
       isActive: barber.barber_profile?.is_active ?? false,
       commissionPercentage: barber.barber_profile?.default_commission_rate ?? globalRate,
-      asaasWalletId: barber.barber_profile?.asaas_wallet_id ?? null,
+      avatarUrl: barber.barber_profile?.avatar_url ?? null,
     };
   }
 
@@ -130,7 +130,7 @@ export class BarberService {
       phone: data.phone,
       passwordHash,
       commissionRate,
-      asaasWalletId: data.asaasWalletId,
+      avatarUrl: data.avatarUrl,
     });
 
     return this.toBarberDto(created, commissionRate ?? 0);
@@ -153,7 +153,7 @@ export class BarberService {
       passwordHash: data.password ? await bcrypt.hash(data.password, BCRYPT_SALT_ROUNDS) : undefined,
       isActive: data.isActive,
       commissionRate: data.commissionPercentage,
-      asaasWalletId: data.asaasWalletId,
+      avatarUrl: data.avatarUrl,
     });
 
     return this.toBarberDto(updated, await this.repo.getGlobalCommissionRate(tenantId));

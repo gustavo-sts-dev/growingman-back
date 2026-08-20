@@ -184,11 +184,11 @@ describe('AuthService', () => {
 
       const result = await authService.changePassword(userId, {
         currentPassword: 'oldpass',
-        newPassword: 'newpass123',
+        newPassword: 'newpass12345',
       });
 
       expect(mockedBcrypt.compare).toHaveBeenCalledWith('oldpass', 'old-hash');
-      expect(mockedBcrypt.hash).toHaveBeenCalledWith('newpass123', 10);
+      expect(mockedBcrypt.hash).toHaveBeenCalledWith('newpass12345', 10);
       expect(mockedPrisma.user.update).toHaveBeenCalledWith({
         where: { id: userId },
         data: { password_hash: 'new-hash' },
@@ -206,7 +206,7 @@ describe('AuthService', () => {
       await expect(
         authService.changePassword(userId, {
           currentPassword: 'wrong',
-          newPassword: 'newpass123',
+          newPassword: 'newpass12345',
         })
       ).rejects.toBeInstanceOf(AppError);
 
@@ -222,7 +222,7 @@ describe('AuthService', () => {
       await expect(
         authService.changePassword(userId, {
           currentPassword: 'x',
-          newPassword: 'newpass123',
+          newPassword: 'newpass12345',
         })
       ).rejects.toBeInstanceOf(AppError);
 
@@ -294,11 +294,11 @@ describe('AuthService', () => {
 
       const result = await authService.resetPassword({
         token: 'valid-token',
-        newPassword: 'newpass123',
+        newPassword: 'newpass12345',
       });
 
       expect(mockRedis.get).toHaveBeenCalledWith('pwreset:valid-token');
-      expect(mockedBcrypt.hash).toHaveBeenCalledWith('newpass123', 10);
+      expect(mockedBcrypt.hash).toHaveBeenCalledWith('newpass12345', 10);
       expect(mockedPrisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-id' },
         data: { password_hash: 'new-hash' },
@@ -312,7 +312,7 @@ describe('AuthService', () => {
       mockRedis.get.mockResolvedValue(null);
 
       await expect(
-        authService.resetPassword({ token: 'bad', newPassword: 'newpass123' })
+        authService.resetPassword({ token: 'bad', newPassword: 'newpass12345' })
       ).rejects.toBeInstanceOf(AppError);
 
       expect(mockedPrisma.user.update).not.toHaveBeenCalled();

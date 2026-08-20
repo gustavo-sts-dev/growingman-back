@@ -20,6 +20,7 @@ export interface CreateServiceData {
   tenantId: string;
   name: string;
   description: string | null;
+  imageUrl?: string | null;
   price: Prisma.Decimal;
   durationMinutes: number;
   category: string;
@@ -31,6 +32,7 @@ export interface CreateServiceData {
 export interface UpdateServiceData {
   name?: string;
   description?: string | null;
+  imageUrl?: string | null;
   price?: Prisma.Decimal;
   durationMinutes?: number;
   category?: string;
@@ -104,6 +106,7 @@ export class PrismaServiceRepository implements IServiceRepository {
         type: 'SERVICE',
         name: data.name,
         description: data.description,
+        image_url: data.imageUrl ?? null,
         base_price: data.price,
         duration_minutes: data.durationMinutes,
         category: data.category,
@@ -117,6 +120,7 @@ export class PrismaServiceRepository implements IServiceRepository {
     const patch: Prisma.CatalogItemUpdateInput = {};
     if (data.name !== undefined) patch.name = data.name;
     if (data.description !== undefined) patch.description = data.description;
+    if (data.imageUrl !== undefined) patch.image_url = data.imageUrl;
     if (data.price !== undefined) patch.base_price = data.price;
     if (data.durationMinutes !== undefined) patch.duration_minutes = data.durationMinutes;
     if (data.category !== undefined) patch.category = data.category;

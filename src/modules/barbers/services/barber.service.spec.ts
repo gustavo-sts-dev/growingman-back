@@ -24,7 +24,7 @@ type FakeBarber = {
   name: string;
   email: string | null;
   phone: string;
-  barber_profile: { is_active: boolean; default_commission_rate: number | null; asaas_wallet_id: string | null } | null;
+  barber_profile: { is_active: boolean; default_commission_rate: number | null; avatar_url: string | null } | null;
 };
 
 class InMemoryBarberRepository implements IBarberRepository {
@@ -58,7 +58,7 @@ class InMemoryBarberRepository implements IBarberRepository {
       barber_profile: {
         is_active: true,
         default_commission_rate: data.commissionRate ?? null,
-        asaas_wallet_id: data.asaasWalletId ?? null,
+        avatar_url: data.avatarUrl ?? null,
       },
     };
     this.barbers.push(b);
@@ -72,7 +72,7 @@ class InMemoryBarberRepository implements IBarberRepository {
     if (b.barber_profile) {
       if (data.isActive !== undefined) b.barber_profile.is_active = data.isActive;
       if (data.commissionRate !== undefined) b.barber_profile.default_commission_rate = data.commissionRate;
-      if (data.asaasWalletId !== undefined) b.barber_profile.asaas_wallet_id = data.asaasWalletId;
+      if (data.avatarUrl !== undefined) b.barber_profile.avatar_url = data.avatarUrl;
     }
     return b as unknown as BarberWithProfile;
   }

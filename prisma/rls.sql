@@ -1,4 +1,4 @@
--- RLS (Row-Level Security) Script para o Multi-tenant do Icon 2026
+-- RLS (Row-Level Security) Script para o Multi-tenant do Growingman 2026
 -- ATENÇÃO: Rodar este script manualmente no PostgreSQL DEPOIS do comando "prisma migrate dev"
 
 -- 1. Habilitar o RLS em todas as tabelas isoladas

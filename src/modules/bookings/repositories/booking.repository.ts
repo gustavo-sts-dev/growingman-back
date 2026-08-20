@@ -1,7 +1,22 @@
 import { Booking, BookingStatus, Prisma } from '@prisma/client';
 import { prisma, ExtendedPrismaClient } from '../../../shared/plugins/prisma';
 import { getBrazilianDayStart, getBrazilianDayEnd } from '../../../shared/utils/timezone';
+import { mercadoPagoOAuthService } from '../../payments/services/mercadopago-oauth.service';
+import { encrypt, decrypt } from '../../../shared/utils/crypto';
 import type { BusinessHours } from '../utils/availability-grid';
+
+/**
+ * Por quanto tempo uma reserva não paga (PENDING_PAYMENT) segura o horário.
+ * Passado esse prazo sem pagamento aprovado, o slot volta a ficar livre — do
+ * contrário, quem desiste no meio do fluxo bloqueia o horário indefinidamente.
+ */
+const RESERVATION_TTL_MS = 10 * 60 * 1000;
+
+/** Margem para renovar o token do MP antes de expirar (7 dias). */
+const MP_TOKEN_REFRESH_MARGIN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** `id` é uuid no Postgres: consultar com string inválida estoura (P2007). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ── Tipos de consulta/escrita (linguagem de domínio, sem Prisma no contrato) ──
 
@@ -22,6 +37,9 @@ const BOOKING_FULL_INCLUDE = {
       barber_profile: { include: { user: true } },
     },
   },
+  // A agenda precisa saber se o corte já foi pago online para não pedir a forma
+  // de pagamento no checkout (o webhook do PIX já lançou a receita).
+  payments: { select: { status: true } },
 } as const;
 
 export type BookingWithRelations = Prisma.BookingGetPayload<{ include: typeof BOOKING_FULL_INCLUDE }>;
@@ -50,6 +68,7 @@ export interface FoundBarber {
 export interface FoundClient {
   id: string;
   email: string | null;
+  name: string;
 }
 
 export interface CreateBookingParams {
@@ -82,8 +101,11 @@ export interface IBookingRepository {
 
   findServiceById(serviceId: string, tenantId: string): Promise<FoundService | null>;
   findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null>;
+  findClientById(clientId: string, tenantId: string): Promise<FoundClient | null>;
   findClientByPhone(phone: string, tenantId: string): Promise<FoundClient | null>;
   createClient(tenantId: string, name: string, phone: string): Promise<FoundClient>;
+  /** O telefone é a identidade; o nome é corrigível. Mantém o cadastro em dia. */
+  updateClientName(clientId: string, name: string): Promise<void>;
 
   getServiceDurationById(serviceId: string, tenantId?: string): Promise<number | null>;
   getBarberProfileIdByUser(barberUserId: string, tenantId?: string): Promise<string | null>;
@@ -109,7 +131,7 @@ export interface IBookingRepository {
   /** NO_SHOW: muda status e incrementa no_show_count do cliente, atomicamente. */
   markNoShow(id: string, clientId: string | null): Promise<Booking>;
 
-  /** Credencial MP do tenant (null se não configurada) — para o PIX do payNow. */
+  /** Credencial MP do tenant (null se não configurada) — usada no checkout. */
   getTenantMpAccessToken(tenantId: string): Promise<string | null>;
   /** Política de antecedência de cancelamento do tenant (horas). */
   getTenantCancellationPolicyHours(tenantId: string): Promise<number | null>;
@@ -205,18 +227,32 @@ export class PrismaBookingRepository implements IBookingRepository {
     };
   }
 
+  /** Cliente escolhido na lista do painel. Escopado ao tenant (isolamento). */
+  async findClientById(clientId: string, tenantId: string): Promise<FoundClient | null> {
+    if (!UUID_RE.test(clientId)) return null; // `id` é uuid: evita P2007 no Postgres.
+
+    const c = await prisma.user.findFirst({
+      where: { id: clientId, tenant_id: tenantId, role: 'CLIENT' },
+    });
+    return c ? { id: c.id, email: c.email, name: c.name } : null;
+  }
+
   async findClientByPhone(phone: string, tenantId: string): Promise<FoundClient | null> {
     const c = await prisma.user.findFirst({
       where: { phone, tenant_id: tenantId, role: 'CLIENT' },
     });
-    return c ? { id: c.id, email: c.email } : null;
+    return c ? { id: c.id, email: c.email, name: c.name } : null;
   }
 
   async createClient(tenantId: string, name: string, phone: string): Promise<FoundClient> {
     const c = await prisma.user.create({
       data: { tenant_id: tenantId, role: 'CLIENT', name, phone, lgpd_consent_at: new Date() },
     });
-    return { id: c.id, email: c.email };
+    return { id: c.id, email: c.email, name: c.name };
+  }
+
+  async updateClientName(clientId: string, name: string): Promise<void> {
+    await prisma.user.update({ where: { id: clientId }, data: { name } });
   }
 
   async getServiceDurationById(serviceId: string, tenantId?: string): Promise<number | null> {
@@ -260,12 +296,27 @@ export class PrismaBookingRepository implements IBookingRepository {
     const startOfDay = getBrazilianDayStart(dayAnchor);
     const endOfDay = getBrazilianDayEnd(dayAnchor);
 
+    const reservationCutoff = new Date(Date.now() - RESERVATION_TTL_MS);
+
     const items = await tx.bookingItem.findMany({
       where: {
         barber_profile_id: barberProfileId,
         booking: {
           start_time: { gte: startOfDay, lte: endOfDay },
           status: { notIn: ['CANCELLED', 'NO_SHOW'] },
+          // Só expira a reserva de quem escolheu PAGAR ONLINE e não pagou: o PIX
+          // gera um Payment PENDING, então `payments: { some: PENDING }` é o que
+          // distingue esse caso de quem vai PAGAR NO LOCAL (nenhum Payment) — e
+          // este último NUNCA expira: o horário é dele até cancelarem.
+          // Passado RESERVATION_TTL_MS sem aprovação, o slot volta a ficar livre.
+          NOT: {
+            status: 'PENDING_PAYMENT',
+            created_at: { lt: reservationCutoff },
+            payments: {
+              some: { status: 'PENDING' },
+              none: { status: 'APPROVED' },
+            },
+          },
         },
       },
       include: { booking: { include: { client: true } } },
@@ -292,7 +343,7 @@ export class PrismaBookingRepository implements IBookingRepository {
           client_id: params.clientId,
           start_time: params.startTime,
           end_time: params.endTime,
-          status: 'PENDING_PAYMENT',
+          status: 'CONFIRMED',
           total_amount: params.totalAmount,
           notes: params.notes,
           items: {
@@ -327,9 +378,49 @@ export class PrismaBookingRepository implements IBookingRepository {
   async getTenantMpAccessToken(tenantId: string): Promise<string | null> {
     const tenant = await prisma.tenant.findUnique({
       where: { id: tenantId },
-      select: { mp_access_token: true },
+      select: {
+        mp_access_token: true,
+        mp_refresh_token: true,
+        mp_token_expires_at: true,
+      },
     });
-    return tenant?.mp_access_token ?? null;
+
+    if (!tenant?.mp_access_token) return null;
+
+    // SEC-6-1: cifrado em repouso. decrypt() devolve valores legados (plaintext,
+    // gravados antes desta trilha) como estão — nenhum tenant conectado quebra.
+    const accessToken = decrypt(tenant.mp_access_token);
+
+    // O token do OAuth expira (~180 dias). Renovamos ANTES do vencimento, senão a
+    // barbearia pararia de receber PIX do nada, meses depois da conexão.
+    // Tokens antigos (colados na mão) não têm refresh nem expiração: seguem como estão.
+    const expiresAt = tenant.mp_token_expires_at;
+    const needsRefresh =
+      !!tenant.mp_refresh_token &&
+      !!expiresAt &&
+      expiresAt.getTime() - Date.now() < MP_TOKEN_REFRESH_MARGIN_MS;
+
+    if (!needsRefresh) return accessToken;
+
+    try {
+      const tokens = await mercadoPagoOAuthService.refreshAccessToken(
+        decrypt(tenant.mp_refresh_token!),
+      );
+      await prisma.tenant.update({
+        where: { id: tenantId },
+        data: {
+          mp_access_token: encrypt(tokens.accessToken),
+          mp_refresh_token: encrypt(tokens.refreshToken),
+          mp_token_expires_at: tokens.expiresAt,
+        },
+      });
+      return tokens.accessToken;
+    } catch {
+      // Renovação falhou: devolve o token atual. Se ainda valer, o pagamento passa;
+      // se já expirou, o MP recusa e o erro aparece no fluxo de pagamento — melhor
+      // do que derrubar o agendamento inteiro aqui.
+      return accessToken;
+    }
   }
 
   async getTenantCancellationPolicyHours(tenantId: string): Promise<number | null> {

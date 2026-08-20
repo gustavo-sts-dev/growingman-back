@@ -10,6 +10,7 @@ const PUBLIC_TENANT_SELECT = {
   page_headline: true, page_subheadline: true, hero_layout: true, hero_image_url: true,
   show_stats: true, show_team: true, show_reviews: true,
   stat_clients: true, stat_rating: true, stat_experience: true,
+  site_layout: true,
   opening_time: true, closing_time: true, lunch_start: true, lunch_end: true,
   slot_interval_minutes: true,
 } as const;
@@ -31,11 +32,12 @@ export type OwnerTenant = Prisma.TenantGetPayload<{ select: typeof OWNER_TENANT_
 export interface CreateTenantWithAdminParams {
   tenantName: string;
   tenantSlug: string;
-  asaasWalletId: string | null;
   adminName: string;
   adminEmail: string;
   adminPhonePlaceholder: string;
   adminPasswordHash: string;
+  /** Fim da cortesia de lançamento. `null` para quem entra pagando. */
+  trialEndsAt?: Date | null;
 }
 
 /**
@@ -46,6 +48,8 @@ export interface CreateTenantWithAdminParams {
 export interface ITenantRepository {
   slugExists(slug: string): Promise<boolean>;
   slugTakenByOther(slug: string, excludeTenantId: string): Promise<boolean>;
+  /** Total de barbearias já cadastradas — decide a cortesia de lançamento. */
+  countTenants(): Promise<number>;
   createTenantWithAdmin(params: CreateTenantWithAdminParams): Promise<{ tenantId: string; userId: string }>;
   findPublicBySlug(slug: string): Promise<PublicTenant | null>;
   findOwnerById(tenantId: string): Promise<OwnerTenant | null>;
@@ -66,14 +70,18 @@ export class PrismaTenantRepository implements ITenantRepository {
     );
   }
 
+  async countTenants(): Promise<number> {
+    return prisma.tenant.count();
+  }
+
   async createTenantWithAdmin(params: CreateTenantWithAdminParams) {
     return prisma.$transaction(async (tx) => {
       const tenant = await tx.tenant.create({
         data: {
           name: params.tenantName,
           slug: params.tenantSlug,
-          asaas_wallet_id: params.asaasWalletId,
           plan_tier: 'PRO',
+          trial_ends_at: params.trialEndsAt ?? null,
         },
       });
 

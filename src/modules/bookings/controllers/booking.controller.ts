@@ -5,10 +5,16 @@ import {
   createBookingSchema,
   updateBookingStatusSchema,
   bookingFilterSchema,
+  clientLookupQuerySchema,
+  checkoutBodySchema,
+  createPaymentRequestSchema,
 } from "../schemas/booking.schema";
 import { z } from "zod";
+import { paymentRequestService } from '../services/payment-request.service';
+import { requireUserId } from '../../../shared/utils/require-tenant';
 import { AppError } from "../../../shared/errors/AppError";
 import { requireTenantId } from "../../../shared/utils/require-tenant";
+import { resolveOptionalTenantId } from "../../../shared/utils/resolve-tenant";
 import {
   getBrazilianTimeParts,
   getBrazilianYMD,
@@ -31,9 +37,12 @@ const DEFAULT_BUSINESS_HOURS: BusinessHours = {
 
 export class BookingController {
   create = async (req: FastifyRequest<{ Body: z.infer<typeof createBookingSchema> & { tenantId?: string } }>, reply: FastifyReply) => {
-    // Para agendamentos públicos, o tenantId vem no body. Para logado, vem do req.user
-    // (undefined em rota pública — daí o optional chaining, não `as any`).
-    const tenantId = req.user?.tenantId || req.body.tenantId;
+    // Esta rota é PÚBLICA (sem app.authenticate), então `req.user` nunca é populado
+    // — nem para quem está logado no dashboard. A página pública manda o tenantId no
+    // body; o painel não manda nada e dependia de um req.user que não existe, caindo
+    // em "Tenant ID é obrigatório". resolveOptionalTenantId cobre os dois: body e,
+    // no painel, o cookie accessToken (com verificação de assinatura).
+    const tenantId = resolveOptionalTenantId(req, req.body.tenantId);
 
     if (!tenantId) {
       throw new AppError('Tenant ID é obrigatório', 400);
@@ -41,6 +50,16 @@ export class BookingController {
 
     const booking = await bookingService.create(tenantId, req.body);
     return reply.code(201).send(booking);
+  };
+
+  /** Rota pública: nome do cliente já cadastrado com este telefone (ou null). */
+  lookupClient = async (
+    req: FastifyRequest<{ Querystring: z.infer<typeof clientLookupQuerySchema> }>,
+    reply: FastifyReply,
+  ) => {
+    const { tenantId, phone } = req.query;
+    const name = await bookingService.findClientNameByPhone(tenantId, phone);
+    return reply.send({ name });
   };
 
   getById = async (req: FastifyRequest<{ Params: { bookingId: string }; Querystring: { tenantId?: string } }>, reply: FastifyReply) => {
@@ -96,14 +115,30 @@ export class BookingController {
   // MVP-S3-2: Finaliza (checkout) um agendamento CONFIRMED — transiciona para
   // COMPLETED, registra a comissão no ledger e credita fidelidade. O tenantId é
   // resolvido pelo tenantStorage (preHandler do authPlugin) dentro do service.
-  checkout = async (req: FastifyRequest<{ Params: { bookingId: string } }>, reply: FastifyReply) => {
+  // `paymentMethod` (body) lança a receita no caixa; corte já pago online dispensa.
+  checkout = async (
+    req: FastifyRequest<{ Params: { bookingId: string }; Body: z.infer<typeof checkoutBodySchema> }>,
+    reply: FastifyReply,
+  ) => {
     const { bookingId } = req.params;
     // Rota autenticada: valida o tenantId (o tenantStorage do preHandler resolve o
     // isolamento dentro do service; aqui garantimos a invariante de sessão).
     requireTenantId(req);
 
-    const result = await checkoutService.finalizeBooking(bookingId);
+    const result = await checkoutService.finalizeBooking(bookingId, req.body?.paymentMethod, req.body?.amount);
     return reply.send(result);
+  };
+
+  createPaymentRequest = async (
+    req: FastifyRequest<{ Params: { bookingId: string }; Body: z.infer<typeof createPaymentRequestSchema> }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await paymentRequestService.create(bookingIdFrom(req), req.body, {
+      userId: requireUserId(req),
+      tenantId: requireTenantId(req),
+      role: req.user.role,
+    });
+    return reply.code(201).send(result);
   };
 
   getAvailability = async (req: FastifyRequest<{ Querystring: { barberId: string; date: string; serviceId: string } }>, reply: FastifyReply) => {
@@ -159,6 +194,10 @@ export class BookingController {
 
     return reply.send({ availableSlots });
   };
+}
+
+function bookingIdFrom(req: FastifyRequest<{ Params: { bookingId: string } }>) {
+  return req.params.bookingId;
 }
 
 export const bookingController = new BookingController();

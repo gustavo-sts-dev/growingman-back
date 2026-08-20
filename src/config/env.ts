@@ -1,5 +1,5 @@
-import z from 'zod';
-import dotenv from 'dotenv';
+import z from "zod";
+import dotenv from "dotenv";
 
 dotenv.config();
 
@@ -14,52 +14,134 @@ dotenv.config();
 const booleanEnv = (defaultValue: boolean) =>
   z.preprocess((val) => {
     if (val === undefined) return defaultValue;
-    if (typeof val === 'boolean') return val;
-    return String(val).trim().toLowerCase() === 'true';
+    if (typeof val === "boolean") return val;
+    return String(val).trim().toLowerCase() === "true";
   }, z.boolean());
+
+const optionalString = z.preprocess(
+  (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().optional(),
+);
 
 const envSchema = z.object({
   PORT: z.coerce.number().default(3333),
   // SEC: JWT_SECRET deve ter pelo menos 32 caracteres para HMAC-SHA256 seguro.
-  JWT_SECRET: z.string().min(32, 'JWT_SECRET deve ter pelo menos 32 caracteres'),
+  JWT_SECRET: z
+    .string()
+    .min(32, "JWT_SECRET deve ter pelo menos 32 caracteres"),
   // DATABASE_URL validada aqui (antes era lida diretamente em prisma.ts sem validação).
-  DATABASE_URL: z.string().url('DATABASE_URL deve ser uma URL de conexão válida'),
-  RESEND_API_KEY: z.string().optional().default('re_123456789'),
-  RESEND_FROM_EMAIL: z.string().optional().default('onboarding@resend.dev'),
+  DATABASE_URL: z
+    .string()
+    .url("DATABASE_URL deve ser uma URL de conexão válida"),
+  RESEND_API_KEY: z.string().optional().default("re_123456789"),
+  RESEND_FROM_EMAIL: z.string().optional().default("onboarding@resend.dev"),
   // URL base do frontend (Next). Usada para montar links em e-mails, ex.: reset de senha.
-  FRONT_URL: z.string().optional().default('http://localhost:3000'),
-  ASAAS_API_KEY: z.string().optional().default(''),
-  ASAAS_ENVIRONMENT: z.enum(['sandbox', 'production']).default('sandbox'),
+  FRONT_URL: z.string().optional().default("http://localhost:3000"),
+  ASAAS_API_KEY: z.string().optional().default(""),
+  ASAAS_ENVIRONMENT: z.enum(["sandbox", "production"]).default("sandbox"),
+  /**
+   * Cobrança da assinatura no onboarding. Fora de produção vem DESLIGADA por
+   * padrão, para que criar uma barbearia localmente não dependa do Asaas.
+   *
+   * Não tem `.default()` de propósito: o valor final é resolvido no `transform`
+   * lá embaixo, porque o padrão depende de `NODE_ENV`. Em produção o
+   * `superRefine` recusa o boot se alguém tentar desligar.
+   */
+  BILLING_ENABLED: z.preprocess(
+    (val) =>
+      val === undefined ? undefined : String(val).trim().toLowerCase() === "true",
+    z.boolean().optional(),
+  ),
   // Mercado Pago (pagamento PIX do cliente). O access_token do PAGAMENTO vem do
   // TENANT (banco), não daqui. Este env é só a base URL da API REST do MP (opcional).
-  MERCADO_PAGO_BASE_URL: z.string().optional().default('https://api.mercadopago.com'),
+  MERCADO_PAGO_BASE_URL: z
+    .string()
+    .optional()
+    .default("https://api.mercadopago.com"),
   // Secret para validar a assinatura (x-signature) dos webhooks do MP.
   MERCADO_PAGO_WEBHOOK_SECRET: z.string().optional(),
+  PUBLIC_API_URL: z.string().url().default('http://localhost:3001'),
+  // OAuth do MP: o dono da barbearia conecta a conta dele em vez de colar um
+  // access_token na mão. Credenciais da APLICAÇÃO (não da conta) — só existem se
+  // a aplicação tiver o modelo marketplace/plataforma no painel do MP.
+  // A redirect URI precisa ser HTTPS: o MP recusa http (nem localhost de rede).
+  MERCADO_PAGO_CLIENT_ID: z.string().optional(),
+  MERCADO_PAGO_CLIENT_SECRET: z.string().optional(),
+  MERCADO_PAGO_REDIRECT_URI: z.string().optional(),
+  // URL pública do FRONT (para onde devolvemos o dono após o callback do OAuth).
+  SITE_URL: z.string().optional(),
+  // SEC-6-1: cifra segredos em repouso (tokens do MP). 32 bytes em base64.
+  // Trocar esta chave torna ILEGÍVEIS os segredos já cifrados — os tenants
+  // precisariam reconectar a conta do Mercado Pago.
+  ENCRYPTION_KEY: z.string().optional(),
   // Z-API (WhatsApp)
   ZAPI_INSTANCE_ID: z.string().optional(),
   ZAPI_TOKEN: z.string().optional(),
   ZAPI_CLIENT_TOKEN: z.string().optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
-  NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
-  ALLOWED_ORIGINS: z.string().default('http://localhost:5173'),
-  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  NODE_ENV: z
+    .enum(["development", "production", "test"])
+    .default("development"),
+  LOG_LEVEL: z
+    .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
+    .default("info"),
+  ALLOWED_ORIGINS: z.string().default("http://localhost:5173"),
+  COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
   COOKIE_SECURE: booleanEnv(false),
   COOKIE_HTTP_ONLY: booleanEnv(true),
-  COOKIE_PATH: z.string().default('/'),
-  REDIS_URL: z.string(),
+  COOKIE_PATH: z.string().default("/"),
+  // Opcional de propósito: `redis-client.ts` e `rate-limit.ts` já funcionam sem
+  // Redis (rate limit cai para memória). O schema exigia — e isso impedia subir
+  // o backend em qualquer host antes de provisionar a instância de Redis.
+  REDIS_URL: optionalString,
   // ── Storage S3 (MinIO em dev / S3 em prod) ──
-  S3_ENDPOINT: z.string().default('http://localhost:9000'),
-  S3_REGION: z.string().default('us-east-1'),
-  S3_ACCESS_KEY: z.string().default('icon_minio'),
-  S3_SECRET_KEY: z.string().default('icon_minio_secret'),
-  S3_BUCKET: z.string().default('icon-uploads'),
-  S3_PUBLIC_URL: z.string().default('http://localhost:9000'),
-});
+  // Sem endpoint, o AWS SDK usa o endpoint oficial do S3 e a cadeia padrão de
+  // credenciais (incluindo IAM Role/Instance Profile na EC2).
+  S3_ENDPOINT: optionalString,
+  S3_PRESIGN_ENDPOINT: optionalString,
+  S3_REGION: z.string().default("us-east-1"),
+  S3_ACCESS_KEY: optionalString,
+  S3_SECRET_KEY: optionalString,
+  S3_BUCKET: z.string().default("growingman-uploads"),
+  S3_PUBLIC_URL: z.string().default("http://localhost:9000"),
+}).superRefine((values, context) => {
+  const billingEnabled = values.BILLING_ENABLED ?? values.NODE_ENV === "production";
+
+  // Produção sempre cobra. Desligar por env aqui seria entregar assinatura de graça.
+  if (values.NODE_ENV === "production" && !billingEnabled) {
+    context.addIssue({
+      code: "custom",
+      path: ["BILLING_ENABLED"],
+      message: "BILLING_ENABLED não pode ser desligada em produção",
+    });
+  }
+
+  // A chave só é exigida quando a cobrança está de fato ligada.
+  if (billingEnabled && !values.ASAAS_API_KEY) {
+    context.addIssue({
+      code: "custom",
+      path: ["ASAAS_API_KEY"],
+      message:
+        "ASAAS_API_KEY é obrigatória quando BILLING_ENABLED está ligada (padrão em produção)",
+    });
+  }
+  if (Boolean(values.S3_ACCESS_KEY) !== Boolean(values.S3_SECRET_KEY)) {
+    context.addIssue({
+      code: "custom",
+      path: ["S3_ACCESS_KEY"],
+      message: "S3_ACCESS_KEY e S3_SECRET_KEY devem ser informadas juntas",
+    });
+  }
+}).transform((values) => ({
+  ...values,
+  // Resolve o padrão que depende de NODE_ENV: cobra em produção, dispensa fora dela.
+  BILLING_ENABLED: values.BILLING_ENABLED ?? values.NODE_ENV === "production",
+}));
 
 const _env = envSchema.safeParse(process.env);
 
 if (!_env.success) {
-  console.error('❌ Invalid environment variables', _env.error.format());
+  console.error("❌ Invalid environment variables", _env.error.format());
   process.exit(1);
 }
 

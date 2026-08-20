@@ -1,0 +1,165 @@
+name: growingman-backend
+
+x-app-environment: &app-environment
+  env_file:
+    - .env.production
+  environment:
+    NODE_ENV: production
+    PORT: 3333
+    DATABASE_URL: ${DATABASE_URL:?Defina DATABASE_URL em .env.production}
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Defina REDIS_PASSWORD em .env.production}@redis:6379
+    S3_ENDPOINT: http://minio:9000
+    S3_PRESIGN_ENDPOINT: https://${BACKEND_DOMAIN:?Defina BACKEND_DOMAIN em .env.production}
+    S3_PUBLIC_URL: https://${BACKEND_DOMAIN:?Defina BACKEND_DOMAIN em .env.production}
+    PUBLIC_API_URL: https://${BACKEND_DOMAIN:?Defina BACKEND_DOMAIN em .env.production}
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Defina POSTGRES_USER em .env.production}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD em .env.production}
+      POSTGRES_DB: ${POSTGRES_DB:?Defina POSTGRES_DB em .env.production}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    logging: *default-logging
+
+  redis:
+    image: redis:7-alpine
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - ${REDIS_PASSWORD:?Defina REDIS_PASSWORD em .env.production}
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Defina REDIS_PASSWORD em .env.production}
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    logging: *default-logging
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?Defina S3_ACCESS_KEY em .env.production}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?Defina S3_SECRET_KEY em .env.production}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+    logging: *default-logging
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Defina S3_ACCESS_KEY em .env.production}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Defina S3_SECRET_KEY em .env.production}
+      S3_BUCKET: ${S3_BUCKET:?Defina S3_BUCKET em .env.production}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set local http://minio:9000 "$${S3_ACCESS_KEY}" "$${S3_SECRET_KEY}"
+        mc mb --ignore-existing "local/$${S3_BUCKET}"
+        mc anonymous set download "local/$${S3_BUCKET}"
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
+    logging: *default-logging
+
+  migrate:
+    <<: *app-environment
+    image: growingman-backend:ec2
+    # Executa o binário já instalado na imagem. O serviço fica em uma rede
+    # interna sem internet e não pode depender do Corepack baixar o pnpm.
+    command: ["./node_modules/.bin/prisma", "migrate", "deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - data
+    logging: *default-logging
+
+  app:
+    <<: *app-environment
+    image: growingman-backend:ec2
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:3333:3333"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - edge
+      - data
+    logging: *default-logging
+
+volumes:
+  postgres-data:
+    external: true
+    name: growingman-backend_postgres-data
+  redis-data:
+  minio-data:
+    external: true
+    name: growingman-backend_minio-data
+
+networks:
+  edge:
+  data:
+    internal: true

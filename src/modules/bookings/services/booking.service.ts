@@ -1,20 +1,22 @@
-import { BookingStatus, Prisma } from '@prisma/client';
-import { addMinutes } from 'date-fns';
-import { z } from 'zod';
-import { AppError } from '../../../shared/errors/AppError';
-import { createBookingSchema } from '../schemas/booking.schema';
-import { mercadoPagoService } from '../../payments/services/mercadopago.service';
+import { BookingStatus } from "@prisma/client";
+import { addMinutes } from "date-fns";
+import { z } from "zod";
+import { AppError } from "../../../shared/errors/AppError";
+import { createBookingSchema } from "../schemas/booking.schema";
 import {
   blockedSlotRepository,
   BlockedSlotRepository,
-} from '../repositories/blocked-slot.repository';
+} from "../repositories/blocked-slot.repository";
 import {
   IBookingRepository,
   bookingRepository,
   BookingTx,
-} from '../repositories/booking.repository';
-import { getBrazilianTimeParts, parseBrazilianDateTime } from '../../../shared/utils/timezone';
-import type { BusinessHours } from '../utils/availability-grid';
+} from "../repositories/booking.repository";
+import {
+  getBrazilianTimeParts,
+  parseBrazilianDateTime,
+} from "../../../shared/utils/timezone";
+import type { BusinessHours } from "../utils/availability-grid";
 
 // V1-S6 / LAN-B5: fonte ÚNICA da noção de "ocupado" na agenda de um barbeiro num dia.
 // Um intervalo ocupado é expresso em MINUTOS DO DIA no fuso da barbearia
@@ -24,20 +26,36 @@ import type { BusinessHours } from '../utils/availability-grid';
 export interface BusyInterval {
   startMin: number;
   endMin: number;
-  source: 'BOOKING' | 'BLOCK';
+  source: "BOOKING" | "BLOCK";
   label?: string | null;
 }
 
 // Sobreposição real de dois intervalos [aStart,aEnd) e [bStart,bEnd):
 // aStart < bEnd AND aEnd > bStart. Fonte comum de create + availability.
-export function intervalsOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
+export function intervalsOverlap(
+  aStart: number,
+  aEnd: number,
+  bStart: number,
+  bEnd: number,
+): boolean {
   return aStart < bEnd && aEnd > bStart;
 }
 
 // Impede agendamento no passado. Tolerância de 1 min absorve clock-skew.
 const PAST_GRACE_MS = 60 * 1000;
-const VALID_STATUSES: BookingStatus[] = ['PENDING_PAYMENT', 'CONFIRMED', 'COMPLETED', 'CANCELLED', 'NO_SHOW'];
+const VALID_STATUSES: BookingStatus[] = [
+  "PENDING_PAYMENT",
+  "CONFIRMED",
+  "COMPLETED",
+  "CANCELLED",
+  "NO_SHOW",
+];
 const DEFAULT_CANCELLATION_POLICY_HOURS = 2;
+/** Passo da grade quando nenhum serviço foi escolhido (painel manda 'any'). */
+const DEFAULT_SERVICE_DURATION_MIN = 30;
+/** `id` é uuid no banco: filtra valores que fariam o Postgres rejeitar a query. */
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Regra de negócio de AGENDAMENTOS. SRP: conflito de agenda (fonte única via
@@ -52,33 +70,61 @@ export class BookingService {
     private readonly blockedSlotRepo: BlockedSlotRepository = blockedSlotRepository,
   ) {}
 
-  async getAll(tenantId: string, filters: z.infer<typeof createBookingSchema> | any = {}) {
-    const { bookings, total, page, limit } = await this.repo.findManyPaginated(tenantId, filters);
+  async getAll(
+    tenantId: string,
+    filters: z.infer<typeof createBookingSchema> | any = {},
+  ) {
+    const { bookings, total, page, limit } = await this.repo.findManyPaginated(
+      tenantId,
+      filters,
+    );
     return {
       bookings,
-      pagination: { page, limit, total, totalPages: Math.max(Math.ceil(total / limit), 1) },
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(Math.ceil(total / limit), 1),
+      },
     };
   }
 
   async getById(id: string, tenantId: string) {
     const booking = await this.repo.findByIdFull(id, tenantId);
-    if (!booking) throw new AppError('Booking not found', 404);
+    if (!booking) throw new AppError("Booking not found", 404);
     return booking;
   }
 
   // LAN-B5: duração de um serviço (min). Serviço inexistente ('any' do painel) → 30.
-  async getServiceDuration(serviceId: string, tenantId?: string): Promise<number> {
-    const duration = await this.repo.getServiceDurationById(serviceId, tenantId);
-    return duration ?? 30;
+  async getServiceDuration(
+    serviceId: string,
+    tenantId?: string,
+  ): Promise<number> {
+    // A grade do painel manda serviceId='any' (nenhum serviço escolhido ainda).
+    // `id` é uuid no Postgres: consultar com 'any' NÃO retorna null — o banco
+    // rejeita a query (P2007) e a rota inteira virava 500, o que fazia o front
+    // cair no catch, receber [] e pintar TODOS os horários como "Bloqueado".
+    if (!UUID_RE.test(serviceId)) return DEFAULT_SERVICE_DURATION_MIN;
+
+    const duration = await this.repo.getServiceDurationById(
+      serviceId,
+      tenantId,
+    );
+    return duration ?? DEFAULT_SERVICE_DURATION_MIN;
   }
 
   // LAN-B5: resolve o barber_profile_id a partir do User id do barbeiro.
-  async getBarberProfileId(barberUserId: string, tenantId?: string): Promise<string | null> {
+  async getBarberProfileId(
+    barberUserId: string,
+    tenantId?: string,
+  ): Promise<string | null> {
     return this.repo.getBarberProfileIdByUser(barberUserId, tenantId);
   }
 
   // Expediente do tenant dono do barbeiro (grade de availability, rota pública).
-  async getBusinessHoursByBarber(barberUserId: string): Promise<BusinessHours | null> {
+  async getBusinessHoursByBarber(
+    barberUserId: string,
+  ): Promise<BusinessHours | null> {
     return this.repo.getBusinessHoursByBarber(barberUserId);
   }
 
@@ -87,8 +133,16 @@ export class BookingService {
    * dia, em minutos do dia no fuso BR. Fonte única de `create` e `getAvailability`.
    * `tx` permite o recheck de corrida dentro da transação de criação.
    */
-  async getBusyIntervals(barberProfileId: string, dayAnchor: Date, tx?: BookingTx): Promise<BusyInterval[]> {
-    const items = await this.repo.findBusyBookingItems(barberProfileId, dayAnchor, tx);
+  async getBusyIntervals(
+    barberProfileId: string,
+    dayAnchor: Date,
+    tx?: BookingTx,
+  ): Promise<BusyInterval[]> {
+    const items = await this.repo.findBusyBookingItems(
+      barberProfileId,
+      dayAnchor,
+      tx,
+    );
 
     const busy: BusyInterval[] = items.map((item) => {
       const start = getBrazilianTimeParts(item.startTime);
@@ -96,22 +150,25 @@ export class BookingService {
       return {
         startMin: start.hours * 60 + start.minutes,
         endMin: end.hours * 60 + end.minutes,
-        source: 'BOOKING' as const,
+        source: "BOOKING" as const,
         label: item.clientName,
       };
     });
 
     // Bloqueios (pontuais + recorrentes) — janelas 'HH:mm' locais da barbearia.
-    const blockedSlots = await this.blockedSlotRepo.findByBarberAndDate(barberProfileId, dayAnchor);
+    const blockedSlots = await this.blockedSlotRepo.findByBarberAndDate(
+      barberProfileId,
+      dayAnchor,
+    );
     const toMinutes = (hhmm: string) => {
-      const [h, m] = hhmm.split(':').map(Number);
+      const [h, m] = hhmm.split(":").map(Number);
       return h * 60 + m;
     };
     for (const slot of blockedSlots) {
       busy.push({
         startMin: toMinutes(slot.start_time),
         endMin: toMinutes(slot.end_time),
-        source: 'BLOCK',
+        source: "BLOCK",
         label: slot.reason ?? null,
       });
     }
@@ -119,18 +176,57 @@ export class BookingService {
     return busy;
   }
 
+  /**
+   * Nome do cliente já cadastrado com este telefone (ou null). O front usa isto
+   * para pré-preencher o nome assim que o telefone é digitado, deixando claro de
+   * quem é o cadastro em vez de o nome digitado ser silenciosamente ignorado.
+   */
+  async findClientNameByPhone(
+    tenantId: string,
+    phone: string,
+  ): Promise<string | null> {
+    const client = await this.repo.findClientByPhone(phone, tenantId);
+    return client?.name ?? null;
+  }
+
   async create(tenantId: string, data: z.infer<typeof createBookingSchema>) {
-    // PERF: as 3 buscas iniciais são independentes → Promise.all.
+    // PERF: as buscas iniciais são independentes → Promise.all.
+    // O cliente vem por UM dos dois caminhos: `clientId` (o painel escolheu alguém
+    // já cadastrado) ou telefone (página pública — o telefone é a identidade).
     const [service, barber, existingClient] = await Promise.all([
       this.repo.findServiceById(data.serviceId, tenantId),
       this.repo.findBarberById(data.barberId, tenantId),
-      this.repo.findClientByPhone(data.customerPhone, tenantId),
+      data.clientId
+        ? this.repo.findClientById(data.clientId, tenantId)
+        : this.repo.findClientByPhone(data.customerPhone!, tenantId),
     ]);
 
-    if (!service) throw new AppError('Service not found', 404);
-    if (!barber) throw new AppError('Barber not found', 404);
+    if (!service) throw new AppError("Service not found", 404);
+    if (!barber) throw new AppError("Barber not found", 404);
 
-    const client = existingClient ?? (await this.repo.createClient(tenantId, data.customerName, data.customerPhone));
+    // Painel: o cliente escolhido na lista tem que existir de verdade neste tenant.
+    if (data.clientId && !existingClient) {
+      throw new AppError("Cliente não encontrado", 404);
+    }
+
+    // O telefone é a identidade do cliente (findClientByPhone). O nome é apenas
+    // um rótulo corrigível: se o cadastro existe mas veio um nome diferente, o
+    // informado agora vence — antes ele era descartado em silêncio e o booking
+    // saía atribuído ao nome antigo.
+    let client = existingClient;
+    if (client) {
+      const newName = data.customerName?.trim();
+      if (newName && newName !== client.name) {
+        await this.repo.updateClientName(client.id, newName);
+        client = { ...client, name: newName };
+      }
+    } else {
+      client = await this.repo.createClient(
+        tenantId,
+        data.customerName!,
+        data.customerPhone!,
+      );
+    }
 
     // LAN-A3: data+hora no fuso da barbearia (-03:00). parseBrazilianDateTime monta
     // o instante correto. TODO: fuso por-tenant quando existir.
@@ -139,7 +235,10 @@ export class BookingService {
 
     // SEC: impede agendamento no passado (comparação fuso-agnóstica).
     if (startTime.getTime() < Date.now() - PAST_GRACE_MS) {
-      throw new AppError('Não é possível agendar em um horário no passado.', 400);
+      throw new AppError(
+        "Não é possível agendar em um horário no passado.",
+        400,
+      );
     }
 
     const startParts = getBrazilianTimeParts(startTime);
@@ -149,16 +248,18 @@ export class BookingService {
 
     // Regra de conflito: sobreposição real com QUALQUER intervalo ocupado.
     const assertFree = (busy: BusyInterval[]) => {
-      const clash = busy.find((b) => intervalsOverlap(newStartMin, newEndMin, b.startMin, b.endMin));
+      const clash = busy.find((b) =>
+        intervalsOverlap(newStartMin, newEndMin, b.startMin, b.endMin),
+      );
       if (!clash) return;
-      if (clash.source === 'BLOCK') {
+      if (clash.source === "BLOCK") {
         throw new AppError(
-          `Este horário está bloqueado na agenda de ${barber.name}${clash.label ? ` (${clash.label})` : ''}. Escolha outro horário.`,
+          `Este horário está bloqueado na agenda de ${barber.name}${clash.label ? ` (${clash.label})` : ""}. Escolha outro horário.`,
           409,
         );
       }
       throw new AppError(
-        `Este horário já está ocupado. ${barber.name} já tem um agendamento às ${data.time} com ${clash.label || 'outro cliente'}.`,
+        `Este horário já está ocupado. ${barber.name} já tem um agendamento às ${data.time} com ${clash.label || "outro cliente"}.`,
         409,
       );
     };
@@ -182,49 +283,14 @@ export class BookingService {
         commissionRate: barber.defaultCommissionRate,
       },
       async (tx) => {
-        assertFree(await this.getBusyIntervals(barber.barberProfileId, startTime, tx));
+        assertFree(
+          await this.getBusyIntervals(barber.barberProfileId, startTime, tx),
+        );
       },
     );
 
-    const paymentData = await this.maybeCreateOnlinePayment(tenantId, data, service, client, booking.id);
-    return { booking, payment: paymentData };
-  }
-
-  /**
-   * Pagamento online do CLIENTE via Mercado Pago (LAN-A5). Só ocorre quando
-   * `data.payNow` e o tenant tem mp_access_token. Gera a cobrança PIX e persiste
-   * um Payment PENDING para conciliação (zero-trust vem no webhook LAN-A6).
-   */
-  private async maybeCreateOnlinePayment(
-    tenantId: string,
-    data: z.infer<typeof createBookingSchema>,
-    service: { name: string; basePrice: Prisma.Decimal },
-    client: { email: string | null },
-    bookingId: string,
-  ): Promise<{ encodedImage: string; payload: string } | null> {
-    if (!data.payNow) return null;
-
-    const accessToken = await this.repo.getTenantMpAccessToken(tenantId);
-    if (!accessToken) {
-      throw new AppError('A barbearia ainda não configurou pagamentos online', 400);
-    }
-
-    const pix = await mercadoPagoService.createPixPayment({
-      accessToken,
-      value: Number(service.basePrice),
-      description: `Agendamento Icon: ${service.name}`,
-      payerEmail: client.email ?? undefined,
-      externalReference: bookingId,
-    });
-
-    await this.repo.createPendingPayment({
-      tenantId,
-      bookingId,
-      gatewayTransactionId: pix.transactionId,
-      amount: service.basePrice,
-    });
-
-    return { encodedImage: pix.encodedImage, payload: pix.payload };
+    // Reservar não cobra: o pagamento nasce somente no fechamento do atendimento.
+    return { booking, payment: null };
   }
 
   /**
@@ -233,25 +299,27 @@ export class BookingService {
    * NUNCA bloquear a transição.
    */
   async updateStatus(id: string, tenantId: string, status: string) {
-    const newStatus = status.toUpperCase().replace('-', '_') as BookingStatus;
+    const newStatus = status.toUpperCase().replace("-", "_") as BookingStatus;
     if (!VALID_STATUSES.includes(newStatus)) {
-      throw new AppError('Invalid status', 400);
+      throw new AppError("Invalid status", 400);
     }
 
     const booking = await this.repo.findByIdBasic(id, tenantId);
-    if (!booking) throw new AppError('Booking not found', 404);
+    if (!booking) throw new AppError("Booking not found", 404);
 
-    if (newStatus === 'NO_SHOW') {
+    if (newStatus === "NO_SHOW") {
       const updated = await this.repo.markNoShow(id, booking.client_id);
       return { booking: updated, withinPolicy: null, depositForfeited: false };
     }
 
-    if (newStatus === 'CANCELLED') {
+    if (newStatus === "CANCELLED") {
       const policyHours =
-        (await this.repo.getTenantCancellationPolicyHours(tenantId)) ?? DEFAULT_CANCELLATION_POLICY_HOURS;
+        (await this.repo.getTenantCancellationPolicyHours(tenantId)) ??
+        DEFAULT_CANCELLATION_POLICY_HOURS;
 
       const MS_PER_HOUR = 1000 * 60 * 60;
-      const hoursUntilStart = (new Date(booking.start_time).getTime() - Date.now()) / MS_PER_HOUR;
+      const hoursUntilStart =
+        (new Date(booking.start_time).getTime() - Date.now()) / MS_PER_HOUR;
       const withinPolicy = hoursUntilStart >= policyHours;
 
       const depositPaid = Number(booking.deposit_paid);

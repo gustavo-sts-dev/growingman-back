@@ -51,6 +51,7 @@ export class ServiceService {
       tenantId,
       name: data.name,
       description: data.description ?? null,
+      imageUrl: data.imageUrl,
       price: new Prisma.Decimal(data.price),
       durationMinutes: data.duration,
       category: (data.category ?? 'outros').toUpperCase(),
@@ -69,6 +70,7 @@ export class ServiceService {
     const patch: UpdateServiceData = {};
     if (data.name !== undefined) patch.name = data.name;
     if (data.description !== undefined) patch.description = data.description;
+    if (data.imageUrl !== undefined) patch.imageUrl = data.imageUrl;
     if (data.price !== undefined) patch.price = new Prisma.Decimal(data.price);
     if (data.duration !== undefined) patch.durationMinutes = data.duration;
     if (data.category !== undefined) patch.category = data.category.toUpperCase();

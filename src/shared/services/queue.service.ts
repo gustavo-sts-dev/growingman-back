@@ -54,11 +54,7 @@ export const bookingExpirationWorker = new Worker<BookingExpirationPayload>(
         const activePayment = booking.payments.find(p => p.status === 'PENDING');
         if (activePayment && activePayment.gateway_transaction_id) {
           try {
-            // O serviço do Asaas agora deve usar a chave da barbearia
-            const tenantApiKey = booking.tenant.asaas_wallet_id; 
-            if (tenantApiKey) {
-               await asaasService.deletePixPayment(activePayment.gateway_transaction_id, tenantApiKey);
-            }
+            await asaasService.deletePixPayment(activePayment.gateway_transaction_id);
           } catch (error) {
             console.error(`Falha ao cancelar cobrança Asaas: ${error}`);
           }

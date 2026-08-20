@@ -8,6 +8,9 @@ import {
   bookingFilterSchema,
   bookingIdParamSchema,
   availabilityQuerySchema,
+  clientLookupQuerySchema,
+  checkoutBodySchema,
+  createPaymentRequestSchema,
 } from './schemas/booking.schema';
 import {
   createBlockedSlotSchema,
@@ -20,6 +23,7 @@ import { blockedSlotController } from './controllers/blocked-slot.controller';
 // Papéis de gestão da agenda: admin, recepção e o próprio barbeiro.
 // CLIENT não pode gerir/visualizar a agenda administrativa.
 const MANAGEMENT_ROLES: Role[] = ['TENANT_ADMIN', 'RECEPTIONIST', 'BARBER'];
+const BLOCKED_SLOT_ROLES: Role[] = ['TENANT_ADMIN', 'BARBER'];
 
 export async function bookingRoutes(app: FastifyInstance) {
   // Public Routes (Booking Page)
@@ -36,6 +40,18 @@ export async function bookingRoutes(app: FastifyInstance) {
       body: createBookingSchema,
     }
   }, bookingController.create as any);
+
+  // Pré-preenche o nome no fluxo público: o telefone é a identidade do cliente.
+  app.get('/client-lookup', {
+    config: {
+      rateLimit: { max: 30, timeWindow: '1 minute' },
+    },
+    schema: {
+      tags: ['Bookings'],
+      summary: 'Find an existing client name by phone (public booking flow)',
+      querystring: clientLookupQuerySchema,
+    },
+  }, bookingController.lookupClient as any);
 
   app.get('/availability', {
     schema: {
@@ -84,13 +100,25 @@ export async function bookingRoutes(app: FastifyInstance) {
       tags: ['Bookings'],
       summary: 'Finalize (checkout) a confirmed booking',
       params: bookingIdParamSchema,
+      body: checkoutBodySchema,
       security: [{ bearerAuth: [] }]
     }
   }, bookingController.checkout as any);
 
+  app.post('/:bookingId/payment-request', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN', 'BARBER'])],
+    schema: {
+      tags: ['Bookings', 'Payments'],
+      summary: 'Create PIX QR code or credit-card payment link at checkout',
+      params: bookingIdParamSchema,
+      body: createPaymentRequestSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, bookingController.createPaymentRequest as any);
+
   // Blocked Slots Routes
   app.post('/blocked-slots', {
-    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
+    onRequest: [app.authenticate, app.authorize(BLOCKED_SLOT_ROLES)],
     schema: {
       tags: ['Bookings', 'Blocked Slots'],
       summary: 'Create blocked slot',
@@ -100,7 +128,7 @@ export async function bookingRoutes(app: FastifyInstance) {
   }, blockedSlotController.create as any);
 
   app.get('/blocked-slots', {
-    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
+    onRequest: [app.authenticate, app.authorize(BLOCKED_SLOT_ROLES)],
     schema: {
       tags: ['Bookings', 'Blocked Slots'],
       summary: 'List blocked slots',
@@ -110,7 +138,7 @@ export async function bookingRoutes(app: FastifyInstance) {
   }, blockedSlotController.list as any);
 
   app.delete('/blocked-slots/:id', {
-    onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],
+    onRequest: [app.authenticate, app.authorize(BLOCKED_SLOT_ROLES)],
     schema: {
       tags: ['Bookings', 'Blocked Slots'],
       summary: 'Delete blocked slot',

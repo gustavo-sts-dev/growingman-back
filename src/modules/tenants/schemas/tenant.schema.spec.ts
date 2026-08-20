@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { updateMyTenantSchema } from './tenant.schema';
+import { onboardingSchema, updateMyTenantSchema } from './tenant.schema';
 
 describe('updateMyTenantSchema — numéricos vindos do formulário', () => {
   it('aceita global_commission_rate como STRING (bug do template) e coage para número', () => {
@@ -54,5 +54,149 @@ describe('updateMyTenantSchema — numéricos vindos do formulário', () => {
     expect(() =>
       updateMyTenantSchema.parse({ opening_time: '18:00', closing_time: '08:00' }),
     ).toThrow();
+  });
+
+  it('rejeita família de fonte arbitrária que poderia quebrar o contexto CSS', () => {
+    expect(() =>
+      updateMyTenantSchema.parse({
+        font_family: '</style><script>alert(1)</script>',
+      }),
+    ).toThrow();
+  });
+
+  it('aceita apenas presets públicos conhecidos', () => {
+    expect(updateMyTenantSchema.parse({ site_preset: 'minimal' }).site_preset).toBe('minimal');
+    expect(updateMyTenantSchema.parse({ site_preset: 'custom' }).site_preset).toBe('custom');
+    expect(() => updateMyTenantSchema.parse({ site_preset: 'custom-script' })).toThrow();
+  });
+
+  it('aceita layout visual versionado e rejeita seções duplicadas ou essenciais ocultas', () => {
+    const validLayout = {
+      version: 1 as const,
+      sections: [
+        { id: 'hero' as const, visible: true },
+        { id: 'services' as const, visible: true },
+        { id: 'team' as const, visible: false },
+      ],
+      hero: {
+        alignment: 'left' as const,
+        mobileHeight: 'compact' as const,
+        imagePosition: 'center' as const,
+      },
+    };
+
+    expect(updateMyTenantSchema.parse({ site_layout: validLayout }).site_layout).toEqual(validLayout);
+    expect(() => updateMyTenantSchema.parse({
+      site_layout: {
+        ...validLayout,
+        sections: [
+          { id: 'hero', visible: true },
+          { id: 'hero', visible: true },
+          { id: 'services', visible: true },
+        ],
+      },
+    })).toThrow();
+    expect(() => updateMyTenantSchema.parse({
+      site_layout: {
+        ...validLayout,
+        sections: validLayout.sections.map((section) =>
+          section.id === 'services' ? { ...section, visible: false } : section,
+        ),
+      },
+    })).toThrow();
+  });
+
+  it('valida limites do hero com posicionamento livre e camadas', () => {
+    const position = { x: 10, y: 20, width: 50, height: 20, zIndex: 3, align: 'left' as const };
+    const canvas = {
+      height: 640,
+      elements: {
+        brand: position,
+        title: position,
+        description: position,
+        button: position,
+        image: position,
+      },
+    };
+    const layout = {
+      version: 1 as const,
+      sections: [
+        { id: 'hero' as const, visible: true },
+        { id: 'services' as const, visible: true },
+      ],
+      hero: {
+        alignment: 'left' as const,
+        mobileHeight: 'compact' as const,
+        imagePosition: 'center' as const,
+        freeform: {
+          enabled: true,
+          content: {
+            brand: 'Barbearia Central',
+            title: 'Seu estilo começa aqui',
+            description: 'Reserve seu horário.',
+            buttonLabel: 'Agendar agora',
+          },
+          imageMode: 'element' as const,
+          overlayOpacity: 55,
+          backgroundX: 50,
+          backgroundY: 50,
+          desktop: canvas,
+          mobile: { ...canvas, height: 620 },
+        },
+      },
+    };
+
+    expect(updateMyTenantSchema.parse({ site_layout: layout }).site_layout).toEqual(layout);
+    expect(() => updateMyTenantSchema.parse({
+      site_layout: {
+        ...layout,
+        hero: {
+          ...layout.hero,
+          freeform: { ...layout.hero.freeform, desktop: { ...canvas, height: 1600 } },
+        },
+      },
+    })).toThrow();
+    expect(() => updateMyTenantSchema.parse({
+      site_layout: {
+        ...layout,
+        hero: {
+          ...layout.hero,
+          freeform: {
+            ...layout.hero.freeform,
+            desktop: {
+              ...canvas,
+              elements: { ...canvas.elements, title: { ...position, zIndex: 99 } },
+            },
+          },
+        },
+      },
+    })).toThrow();
+    expect(() => updateMyTenantSchema.parse({
+      site_layout: {
+        ...layout,
+        hero: {
+          ...layout.hero,
+          freeform: {
+            ...layout.hero.freeform,
+            content: { ...layout.hero.freeform.content, buttonLabel: 'x'.repeat(41) },
+          },
+        },
+      },
+    })).toThrow();
+  });
+
+  it('exige ao menos 12 caracteres na senha de onboarding', () => {
+    const input = {
+      adminName: 'Administrador',
+      adminEmail: 'admin@example.com',
+      adminCpfCnpj: '12345678901',
+      tenantName: 'Barbearia Segura',
+      tenantSlug: 'barbearia-segura',
+    };
+
+    expect(() => onboardingSchema.parse({ ...input, adminPassword: 'curta123' })).toThrow();
+    expect(
+      onboardingSchema.parse({ ...input, adminPassword: 'senha-segura-123' }).adminPassword,
+    ).toBe('senha-segura-123');
   });
 });

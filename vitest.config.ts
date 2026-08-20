@@ -6,6 +6,9 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    // Só rodamos os specs do fonte; ignoramos os .js compilados em dist/
+    include: ['src/**/*.{test,spec}.ts'],
+    exclude: ['**/node_modules/**', 'dist/**'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

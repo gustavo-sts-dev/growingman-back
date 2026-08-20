@@ -5,7 +5,7 @@ import { prisma } from '../../../shared/plugins/prisma';
 const BARBER_PROFILE_SELECT = {
   is_active: true,
   default_commission_rate: true,
-  asaas_wallet_id: true,
+  avatar_url: true,
 } as const;
 
 const BARBER_SELECT = {
@@ -36,7 +36,7 @@ export interface CreateBarberData {
   phone: string;
   passwordHash: string;
   commissionRate?: number;
-  asaasWalletId?: string;
+  avatarUrl?: string | null;
 }
 
 export interface UpdateBarberData {
@@ -46,7 +46,7 @@ export interface UpdateBarberData {
   passwordHash?: string;
   isActive?: boolean;
   commissionRate?: number;
-  asaasWalletId?: string | null;
+  avatarUrl?: string | null;
 }
 
 /** Colunas de um BookingItem necessárias para o cálculo de estatísticas. */
@@ -128,7 +128,7 @@ export class PrismaBarberRepository implements IBarberRepository {
           create: {
             tenant_id: data.tenantId,
             ...(data.commissionRate !== undefined && { default_commission_rate: data.commissionRate }),
-            ...(data.asaasWalletId && { asaas_wallet_id: data.asaasWalletId }),
+            ...(data.avatarUrl !== undefined && { avatar_url: data.avatarUrl }),
           },
         },
       },
@@ -146,7 +146,7 @@ export class PrismaBarberRepository implements IBarberRepository {
     const profileData: Prisma.BarberProfileUpdateInput = {};
     if (data.isActive !== undefined) profileData.is_active = data.isActive;
     if (data.commissionRate !== undefined) profileData.default_commission_rate = data.commissionRate;
-    if (data.asaasWalletId !== undefined) profileData.asaas_wallet_id = data.asaasWalletId;
+    if (data.avatarUrl !== undefined) profileData.avatar_url = data.avatarUrl;
 
     return prisma.user.update({
       where: { id },

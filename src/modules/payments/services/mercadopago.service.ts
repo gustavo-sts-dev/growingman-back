@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
-import { env } from '../../../config/env';
-import { AppError } from '../../../shared/errors/AppError';
+import { randomUUID } from "node:crypto";
+import { env } from "../../../config/env";
+import { AppError } from "../../../shared/errors/AppError";
 
 // Timeout (ms) das chamadas HTTP ao Mercado Pago. Sem isso, um endpoint lento do
 // gateway penduraria a request indefinidamente (e, no webhook, a conexão fica
@@ -36,7 +36,11 @@ export interface PixQrResult {
 }
 
 /** Status normalizado do pagamento (para o webhook zero-trust do A6). */
-export type NormalizedPaymentStatus = 'PENDING' | 'APPROVED' | 'FAILED' | 'REFUNDED';
+export type NormalizedPaymentStatus =
+  | "PENDING"
+  | "APPROVED"
+  | "FAILED"
+  | "REFUNDED";
 
 export interface CreatePixPaymentParams {
   /** access token do Mercado Pago do TENANT (dono da barbearia). */
@@ -51,22 +55,27 @@ export interface CreatePixPaymentParams {
   externalReference?: string;
 }
 
+export interface CheckoutPreferenceResult {
+  preferenceId: string;
+  checkoutUrl: string;
+}
+
 // Mapa dos status crus do MP → status normalizado do nosso domínio.
 // TODO(conferir): validar a lista completa de status do MP com credencial real.
 const MP_STATUS_MAP: Record<string, NormalizedPaymentStatus> = {
-  pending: 'PENDING',
-  in_process: 'PENDING',
-  in_mediation: 'PENDING',
-  authorized: 'PENDING',
-  approved: 'APPROVED',
-  refunded: 'REFUNDED',
-  charged_back: 'REFUNDED',
-  rejected: 'FAILED',
-  cancelled: 'FAILED',
+  pending: "PENDING",
+  in_process: "PENDING",
+  in_mediation: "PENDING",
+  authorized: "PENDING",
+  approved: "APPROVED",
+  refunded: "REFUNDED",
+  charged_back: "REFUNDED",
+  rejected: "FAILED",
+  cancelled: "FAILED",
 };
 
 function normalizeStatus(mpStatus: string): NormalizedPaymentStatus {
-  return MP_STATUS_MAP[mpStatus] ?? 'PENDING';
+  return MP_STATUS_MAP[mpStatus] ?? "PENDING";
 }
 
 export class MercadoPagoService {
@@ -75,17 +84,23 @@ export class MercadoPagoService {
   }
 
   // Auth com o access token do TENANT (dono). Sem token → erro de contexto (500).
-  private getHeaders(accessToken?: string, idempotencyKey?: string): Record<string, string> {
+  private getHeaders(
+    accessToken?: string,
+    idempotencyKey?: string,
+  ): Record<string, string> {
     if (!accessToken) {
-      throw new AppError('Access token do Mercado Pago ausente no contexto deste Tenant.', 500);
+      throw new AppError(
+        "Access token do Mercado Pago ausente no contexto deste Tenant.",
+        500,
+      );
     }
     const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
+      "Content-Type": "application/json",
       Authorization: `Bearer ${accessToken}`,
     };
     // O MP recomenda X-Idempotency-Key em POST /v1/payments para evitar cobranças duplicadas.
     if (idempotencyKey) {
-      headers['X-Idempotency-Key'] = idempotencyKey;
+      headers["X-Idempotency-Key"] = idempotencyKey;
     }
     return headers;
   }
@@ -96,16 +111,17 @@ export class MercadoPagoService {
    * + o id da transação MP.
    */
   async createPixPayment(params: CreatePixPaymentParams): Promise<PixQrResult> {
-    const { accessToken, value, description, payerEmail, externalReference } = params;
+    const { accessToken, value, description, payerEmail, externalReference } =
+      params;
 
     // TODO(conferir): payload de criação de pagamento PIX do MP (v1/payments).
     const body: Record<string, unknown> = {
       transaction_amount: value,
       description,
-      payment_method_id: 'pix',
+      payment_method_id: "pix",
       payer: {
         // O MP exige um payer com e-mail. Placeholder quando o cliente não informou.
-        email: payerEmail || 'no-reply@iconstyle.app',
+        email: payerEmail || "no-reply@growingmanstyle.app",
       },
     };
     if (externalReference) {
@@ -113,7 +129,7 @@ export class MercadoPagoService {
     }
 
     const response = await fetch(`${this.baseUrl}/v1/payments`, {
-      method: 'POST',
+      method: "POST",
       headers: this.getHeaders(accessToken, randomUUID()),
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(MP_HTTP_TIMEOUT_MS),
@@ -122,9 +138,9 @@ export class MercadoPagoService {
     const data = await response.json();
 
     if (!response.ok) {
-      console.error('MercadoPago Create Payment Error:', data);
+      console.error("MercadoPago Create Payment Error:", data);
       throw new AppError(
-        data?.message || 'Erro ao gerar cobrança PIX no Mercado Pago',
+        data?.message || "Erro ao gerar cobrança PIX no Mercado Pago",
         400,
       );
     }
@@ -132,8 +148,11 @@ export class MercadoPagoService {
     // Mapeia o retorno do MP para o formato do front (mesmo do Asaas).
     const txData = data?.point_of_interaction?.transaction_data;
     if (!txData?.qr_code_base64 || !txData?.qr_code) {
-      console.error('MercadoPago Create Payment: QR ausente na resposta:', data);
-      throw new AppError('Mercado Pago não retornou o QR Code do PIX', 502);
+      console.error(
+        "MercadoPago Create Payment: QR ausente na resposta:",
+        data,
+      );
+      throw new AppError("Mercado Pago não retornou o QR Code do PIX", 502);
     }
 
     return {
@@ -144,15 +163,58 @@ export class MercadoPagoService {
   }
 
   /**
+   * Cria um Checkout Pro restrito a cartão de crédito. O cliente abre o link em
+   * ambiente hospedado pelo Mercado Pago; dados do cartão nunca passam pelo app.
+   */
+  async createCreditCheckoutPreference(params: CreatePixPaymentParams & { notificationUrl: string }): Promise<CheckoutPreferenceResult> {
+    const response = await fetch(`${this.baseUrl}/checkout/preferences`, {
+      method: 'POST',
+      headers: this.getHeaders(params.accessToken, randomUUID()),
+      body: JSON.stringify({
+        items: [{
+          id: params.externalReference || 'service',
+          title: params.description,
+          quantity: 1,
+          currency_id: 'BRL',
+          unit_price: params.value,
+        }],
+        payer: { email: params.payerEmail || 'no-reply@growingmanstyle.app' },
+        external_reference: params.externalReference,
+        notification_url: params.notificationUrl,
+        payment_methods: {
+          excluded_payment_types: [
+            { id: 'ticket' },
+            { id: 'bank_transfer' },
+            { id: 'debit_card' },
+            { id: 'prepaid_card' },
+            { id: 'atm' },
+          ],
+        },
+      }),
+      signal: AbortSignal.timeout(MP_HTTP_TIMEOUT_MS),
+    });
+    const data = await response.json();
+    if (!response.ok || !data?.id || !data?.init_point) {
+      console.error('MercadoPago Create Preference Error:', data);
+      throw new AppError(data?.message || 'Erro ao gerar link de pagamento no Mercado Pago', 400);
+    }
+    return { preferenceId: String(data.id), checkoutUrl: String(data.init_point) };
+  }
+
+  /**
    * Consulta o status real do pagamento no MP (para o webhook zero-trust do A6).
    * Retorna o status normalizado + o id e o status cru para depuração.
    */
   async getPaymentStatus(
     paymentId: string,
     accessToken: string,
-  ): Promise<{ id: string; status: NormalizedPaymentStatus; rawStatus: string }> {
+  ): Promise<{
+    id: string;
+    status: NormalizedPaymentStatus;
+    rawStatus: string;
+  }> {
     const response = await fetch(`${this.baseUrl}/v1/payments/${paymentId}`, {
-      method: 'GET',
+      method: "GET",
       headers: this.getHeaders(accessToken),
       signal: AbortSignal.timeout(MP_HTTP_TIMEOUT_MS),
     });
@@ -160,14 +222,14 @@ export class MercadoPagoService {
     const data = await response.json();
 
     if (!response.ok) {
-      console.error('MercadoPago Get Payment Error:', data);
+      console.error("MercadoPago Get Payment Error:", data);
       throw new AppError(
-        data?.message || 'Transação não encontrada no Mercado Pago',
+        data?.message || "Transação não encontrada no Mercado Pago",
         404,
       );
     }
 
-    const rawStatus = String(data.status ?? '');
+    const rawStatus = String(data.status ?? "");
     return {
       id: String(data.id),
       status: normalizeStatus(rawStatus),

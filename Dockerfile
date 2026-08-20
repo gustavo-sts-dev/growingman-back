@@ -1,54 +1,66 @@
-# Estágio de Build
-FROM node:22-alpine AS builder
+# syntax=docker/dockerfile:1.7
 
-# Instala o pnpm globalmente
-RUN corepack enable && corepack prepare pnpm@latest --activate
+ARG NODE_VERSION=22
 
-WORKDIR /usr/src/app
+FROM node:${NODE_VERSION}-bookworm-slim AS base
 
-# Copia arquivos de definição de pacote
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+
+RUN corepack enable && corepack prepare pnpm@10.24.0 --activate
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+
+FROM base AS dependencies
+
 COPY package.json pnpm-lock.yaml ./
 
-# Instala todas as dependências (incluindo devDependencies para o build)
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
+    pnpm install --frozen-lockfile
 
-# Copia o código fonte e configurações
-COPY tsconfig.json ./
+
+FROM dependencies AS builder
+
+ENV NODE_OPTIONS=--max-old-space-size=1536
+
+COPY prisma ./prisma
+COPY prisma.config.ts tsconfig.json tsconfig.typecheck.json ./
 COPY src ./src
 
-# Executa o build (compilação TypeScript)
-RUN pnpm run build
-
-# Remove dependências de dev para manter a imagem limpa, reinstalando apenas prod
+RUN pnpm prisma:generate
+RUN pnpm build
 RUN pnpm prune --prod
 
-# ---
 
-# Estágio de Produção
-FROM node:22-alpine AS runner
+FROM base AS runner
 
-WORKDIR /usr/src/app
-
-# Definir NODE_ENV para produção
 ENV NODE_ENV=production
+ENV PORT=3333
 
-# Cria usuário não-root (boa prática de segurança)
-# A imagem alpine do node já vem com usuário 'node', vamos apenas garantir permissões corretas
-RUN chown -R node:node /usr/src/app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends dumb-init \
+    && rm -rf /var/lib/apt/lists/*
 
-# Copia apenas os arquivos necessários do estágio de build
-COPY --from=builder --chown=node:node /usr/src/app/package.json ./
-COPY --from=builder --chown=node:node /usr/src/app/node_modules ./node_modules
-COPY --from=builder --chown=node:node /usr/src/app/dist ./dist
+WORKDIR /app
 
-# Garante que scripts sejam executáveis
-COPY --from=builder --chown=node:node /usr/src/app/package.json ./
+COPY --from=builder --chown=node:node /app/package.json ./package.json
+COPY --from=builder --chown=node:node /app/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --from=builder --chown=node:node /app/prisma ./prisma
+COPY --from=builder --chown=node:node /app/prisma.config.ts ./prisma.config.ts
 
-# Define o usuário para executar a aplicação
 USER node
 
-# Expõe a porta que a aplicação usa (ajuste conforme necessário, padrão costuma ser 3000 ou definido via ENV)
 EXPOSE 3333
 
-# Comando para iniciar a aplicação
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 3333}/health/ready`).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["dumb-init", "--"]
 CMD ["node", "dist/server.js"]

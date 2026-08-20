@@ -1,11 +1,18 @@
 import { prisma, tenantStorage } from '../../../shared/plugins/prisma';
 import { AppError } from '../../../shared/errors/AppError';
 
+export type CheckoutPaymentMethod = 'CASH' | 'PIX' | 'CREDIT_CARD' | 'DEBIT_CARD' | 'OTHER';
+
 export class CheckoutService {
   /**
-   * Finaliza um agendamento (Checkout) e processa o Split de Comissões no Ledger
+   * Finaliza um agendamento e registra a comissão devida no ledger interno.
+   *
+   * `paymentMethod` diz como o cliente pagou NO BALCÃO e vira uma Transaction
+   * INCOME no caixa aberto. Corte já pago online (Payment APPROVED) não recebe
+   * método e NÃO gera receita aqui: o webhook do PIX já lançou o INCOME, e
+   * repetir contaria o mesmo dinheiro duas vezes no fechamento do dia.
    */
-  async finalizeBooking(bookingId: string) {
+  async finalizeBooking(bookingId: string, paymentMethod?: CheckoutPaymentMethod, amount?: number) {
     const store = tenantStorage.getStore();
     if (!store?.tenantId) {
       throw new AppError('TenantId não encontrado no contexto', 500);
@@ -20,7 +27,8 @@ export class CheckoutService {
             catalog_item: true,
             barber_profile: true
           }
-        }
+        },
+        payments: true
       }
     });
 
@@ -34,6 +42,31 @@ export class CheckoutService {
 
     if (booking.status !== 'CONFIRMED') {
       throw new AppError('Apenas agendamentos confirmados podem ser finalizados', 400);
+    }
+
+    // Pago online? O webhook já registrou a receita — aqui só fecha o corte.
+    const paidOnline = booking.payments.some((p) => p.status === 'APPROVED');
+
+    const finalAmount = paidOnline ? Number(booking.total_amount) : (amount ?? Number(booking.total_amount));
+
+    let cashRegisterId: string | null = null;
+
+    if (!paidOnline) {
+      if (!paymentMethod) {
+        throw new AppError('Informe a forma de pagamento para finalizar o atendimento', 400);
+      }
+
+      // Toda receita precisa cair num caixa, senão o fechamento do dia não bate.
+      const openRegister = await prisma.cashRegister.findFirst({
+        where: { tenant_id: store.tenantId, status: 'OPEN' },
+        orderBy: { opened_at: 'desc' },
+      });
+
+      if (!openRegister) {
+        throw new AppError('Abra o caixa antes de finalizar atendimentos', 400);
+      }
+
+      cashRegisterId = openRegister.id;
     }
 
     // PERF-1-1: pré-carrega TODOS os overrides dos itens em UMA query (em vez de
@@ -83,7 +116,9 @@ export class CheckoutService {
         const commissionRate = override?.custom_commission_rate ?? item.commission_rate_applied;
 
         // Calcula o valor real da comissão (percentual sobre o preço cobrado)
-        const priceCharged = Number(item.price_charged);
+        const priceCharged = booking.items.length === 1
+          ? finalAmount
+          : (Number(item.price_charged) / Number(booking.total_amount || 1)) * finalAmount;
         const rate = Number(commissionRate);
         const amountDue = (priceCharged * rate) / 100;
 
@@ -107,9 +142,41 @@ export class CheckoutService {
           data: { fidelity_points: { increment: pointsEarned } }
         });
       }
+
+      // e) Receita do corte no caixa. Só quando NÃO foi pago online — nesse caso
+      // o webhook já lançou o INCOME e duplicar inflaria o faturamento do dia.
+      if (!paidOnline && paymentMethod && cashRegisterId) {
+        if (amount !== undefined) {
+          await tx.booking.update({
+            where: { id: bookingId },
+            data: { total_amount: finalAmount },
+          });
+          if (booking.items.length === 1) {
+            await tx.bookingItem.update({
+              where: { id: booking.items[0].id },
+              data: { price_charged: finalAmount },
+            });
+          }
+        }
+        await tx.transaction.create({
+          data: {
+            tenant_id: store.tenantId,
+            cash_register_id: cashRegisterId,
+            barber_profile_id: booking.items[0]?.barber_profile_id ?? null,
+            type: 'INCOME',
+            amount: finalAmount,
+            payment_method: paymentMethod,
+            description: 'Atendimento finalizado (checkout)',
+          },
+        });
+      }
     });
 
-    return { message: 'Checkout realizado com sucesso e comissões registradas.' };
+    return {
+      message: 'Checkout realizado com sucesso e comissões registradas.',
+      paidOnline,
+      paymentMethod: paidOnline ? null : paymentMethod,
+    };
   }
 }
 

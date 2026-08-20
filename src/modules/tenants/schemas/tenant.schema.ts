@@ -21,12 +21,81 @@ const formNumber = (inner: z.ZodNumber) =>
     // um número inválido (fora do min/max ou NaN-string) ainda falha na validação.
   }, inner.optional());
 
+const siteSectionTypeSchema = z.enum(['hero', 'stats', 'services', 'team', 'cta']);
+
+const heroElementPositionSchema = z.object({
+  visible: z.boolean().optional(),
+  x: z.number().min(0).max(100),
+  y: z.number().min(0).max(100),
+  width: z.number().min(5).max(100),
+  height: z.number().min(5).max(100),
+  zIndex: z.number().int().min(0).max(20),
+  fontSize: z.number().int().min(8).max(200).optional(),
+  align: z.enum(['left', 'center', 'right']),
+})
+  .refine((element) => element.x + element.width <= 100, 'O elemento ultrapassa a largura do hero.')
+  .refine((element) => element.y + element.height <= 100, 'O elemento ultrapassa a altura do hero.');
+
+const heroCanvasSchema = z.object({
+  height: z.number().int().min(280).max(1200),
+  elements: z.object({
+    brand: heroElementPositionSchema,
+    title: heroElementPositionSchema,
+    description: heroElementPositionSchema,
+    button: heroElementPositionSchema,
+    image: heroElementPositionSchema,
+  }),
+});
+
+export const siteLayoutSchema = z.object({
+  version: z.literal(1),
+  sections: z
+    .array(z.object({
+      id: siteSectionTypeSchema,
+      visible: z.boolean(),
+    }))
+    .min(2)
+    .max(5)
+    .refine(
+      (sections) => new Set(sections.map((section) => section.id)).size === sections.length,
+      'Cada seção pode aparecer apenas uma vez.',
+    )
+    .refine(
+      (sections) => sections.some((section) => section.id === 'hero' && section.visible),
+      'O topo da página deve permanecer visível.',
+    )
+    .refine(
+      (sections) => sections.some((section) => section.id === 'services' && section.visible),
+      'A seção de serviços deve permanecer visível.',
+    ),
+  hero: z.object({
+    alignment: z.enum(['left', 'center']),
+    mobileHeight: z.enum(['compact', 'screen']),
+    imagePosition: z.enum(['top', 'center', 'bottom']),
+    freeform: z.object({
+      enabled: z.boolean(),
+      content: z.object({
+        brand: z.string().max(80),
+        title: z.string().max(120),
+        description: z.string().max(280),
+        buttonLabel: z.string().max(40),
+      }).optional(),
+      imageMode: z.enum(['background', 'element']),
+      overlayOpacity: z.number().int().min(0).max(90),
+      backgroundX: z.number().min(0).max(100),
+      backgroundY: z.number().min(0).max(100),
+      desktop: heroCanvasSchema,
+      mobile: heroCanvasSchema,
+    }).optional(),
+  }),
+});
+
 // ── Onboarding SaaS (criação de tenant + admin) ──────────────────────────────
 export const onboardingSchema = z.object({
   adminName: z.string().min(3),
   adminEmail: z.string().trim().toLowerCase().email(),
   adminCpfCnpj: z.string().min(11),
-  adminPassword: z.string().min(6),
+  adminPassword: z.string().min(12, 'A senha deve ter pelo menos 12 caracteres'),
   tenantName: z.string().min(3),
   tenantSlug: z
     .string()
@@ -36,7 +105,7 @@ export const onboardingSchema = z.object({
 
 // ── Update do próprio tenant (PATCH /tenants/my) ─────────────────────────────
 // Schema = allowlist de campos atualizáveis pelo dono. Campos administrativos
-// (plan_tier, asaas_wallet_id, is_active, id, timestamps) NÃO estão aqui e por
+// (plan_tier, is_active, id, timestamps) NÃO estão aqui e por
 // isso não podem ser setados pelo cliente (mass-assignment protection).
 // Todos opcionais (é um PATCH parcial).
 export const updateMyTenantSchema = z.object({
@@ -52,14 +121,16 @@ export const updateMyTenantSchema = z.object({
   theme_button_bg: z.string().optional(),
   theme_button_text: z.string().optional(),
   theme_accent: z.string().optional(),
-  font_family: z.string().optional(),
+  font_family: z
+    .enum(['Inter', 'Archivo', 'Playfair Display', 'DM Sans', 'Oswald', 'Poppins', 'Space Grotesk'])
+    .optional(),
   logo_url: z.string().nullable().optional(),
   // formNumber: o frontend envia esses numéricos como string ("50") e vazio como "".
   cancellation_policy_hours: formNumber(z.number().int().min(0)).optional(),
   global_commission_rate: formNumber(z.number().min(0).max(100)).optional(),
   privacy_policy_url: z.string().nullable().optional(),
   terms_of_service_url: z.string().nullable().optional(),
-  site_preset: z.string().nullable().optional(),
+  site_preset: z.enum(['classic', 'editorial', 'showcase', 'split', 'minimal', 'custom']).nullable().optional(),
   address: z.string().nullable().optional(),
   page_headline: z.string().nullable().optional(),
   page_subheadline: z.string().nullable().optional(),
@@ -71,6 +142,7 @@ export const updateMyTenantSchema = z.object({
   stat_clients: z.string().nullable().optional(),
   stat_rating: z.string().nullable().optional(),
   stat_experience: z.string().nullable().optional(),
+  site_layout: siteLayoutSchema.nullable().optional(),
   // Credenciais Mercado Pago do DONO. string (conectar/trocar) ou null (desconectar).
   // TODO(SEC-6-1): mp_access_token é SEGREDO — cifrar em repouso; nunca devolver cru.
   mp_access_token: z.string().nullable().optional(),

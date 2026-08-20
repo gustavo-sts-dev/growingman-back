@@ -37,4 +37,13 @@ export const setupRateLimit = fp(async (app: FastifyInstance) => {
         "Você excedeu o limite de requisições. Tente novamente em alguns instantes.",
     }),
   });
+
+  app.addHook("onClose", async () => {
+    if (!redisClient) return;
+    try {
+      await redisClient.quit();
+    } catch {
+      redisClient.disconnect();
+    }
+  });
 });

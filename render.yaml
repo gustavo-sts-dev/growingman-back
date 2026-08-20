@@ -1,0 +1,116 @@
+# Blueprint do Render para o backend Growingman.
+#
+# Substitui o stack Docker Compose da EC2. O que muda:
+#   - Postgres e Redis viram serviços gerenciados do Render (eram containers).
+#   - MinIO não vem junto: o Render não tem storage de objetos. O código já é
+#     agnóstico (S3_ENDPOINT + forcePathStyle), então aponte para qualquer
+#     provedor S3-compatível — Cloudflare R2, Backblaze B2, Supabase Storage.
+#   - Caddy some: o Render termina o TLS e roteia sozinho.
+#   - PORT é injetada pelo Render; o server.ts já a lê e escuta em 0.0.0.0.
+#
+# Deploy: no dashboard, New > Blueprint, apontando para este repositório.
+
+services:
+  - type: web
+    name: growingman-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    region: oregon # sem região no Brasil; oregon é a mais barata
+    plan: starter # o plano free hiberna e derruba a primeira requisição
+    healthCheckPath: /health/live
+    # Migrations antes de trocar o tráfego para a versão nova. O binário do
+    # Prisma sobrevive ao `pnpm prune --prod` porque está em `dependencies`.
+    preDeployCommand: ./node_modules/.bin/prisma migrate deploy
+    envVars:
+      - key: NODE_ENV
+        value: production
+
+      # --- Conexões gerenciadas (preenchidas pelo Render) ---
+      - key: DATABASE_URL
+        fromDatabase:
+          name: growingman-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: growingman-redis
+          property: connectionString
+
+      # --- Segredos: defina no dashboard, nunca no repositório ---
+      - key: JWT_SECRET
+        sync: false # mínimo de 32 caracteres
+      - key: ENCRYPTION_KEY
+        sync: false # 32 bytes em base64; trocar torna ilegíveis os tokens do MP
+      - key: ASAAS_API_KEY
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: MERCADO_PAGO_WEBHOOK_SECRET
+        sync: false
+      - key: S3_ACCESS_KEY
+        sync: false
+      - key: S3_SECRET_KEY
+        sync: false
+
+      # --- Cobrança ---
+      - key: ASAAS_ENVIRONMENT
+        value: production
+      - key: BILLING_ENABLED
+        value: "true"
+
+      # --- Storage S3-compatível (exemplo com Cloudflare R2) ---
+      # S3_ENDPOINT ligado faz o SDK usar path-style, necessário fora da AWS.
+      - key: S3_ENDPOINT
+        sync: false # https://<accountid>.r2.cloudflarestorage.com
+      - key: S3_PUBLIC_URL
+        sync: false # domínio público do bucket, usado para montar as URLs
+      - key: S3_BUCKET
+        value: growingman-uploads
+      - key: S3_REGION
+        value: auto # "auto" no R2; use a região real no B2/S3
+
+      # --- Domínios e CORS ---
+      # Trocar para o domínio próprio se você anexar um no Render.
+      - key: FRONT_URL
+        value: https://growingman.vercel.app
+      - key: SITE_URL
+        value: https://growingman.vercel.app
+      - key: ALLOWED_ORIGINS
+        value: https://growingman.vercel.app
+      # `property: host` devolveria só o hostname, e env.ts valida como URL
+      # completa — preencha no dashboard após o primeiro deploy, com o https://.
+      - key: PUBLIC_API_URL
+        sync: false
+
+      # --- Cookies entre sites (frontend na Vercel, API no Render) ---
+      # SameSite=None exige Secure; sem os dois o navegador descarta o cookie
+      # de sessão silenciosamente e o login "funciona" mas nunca persiste.
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAME_SITE
+        value: none
+      - key: COOKIE_HTTP_ONLY
+        value: "true"
+      - key: COOKIE_PATH
+        value: /
+
+      - key: LOG_LEVEL
+        value: info
+
+  # Key Value (Redis) mora em `services`, não em `databases` — só o Postgres
+  # fica lá. BullMQ perde jobs sob despejo, daí `noeviction`.
+  - type: keyvalue
+    name: growingman-redis
+    region: oregon
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: [] # sem acesso externo; só pela rede interna do Render
+
+databases:
+  - name: growingman-db
+    databaseName: saas_db
+    user: icon_admin
+    region: oregon
+    plan: basic-256mb # o plano free expira em 30 dias e o banco é apagado
+    postgresMajorVersion: "15"

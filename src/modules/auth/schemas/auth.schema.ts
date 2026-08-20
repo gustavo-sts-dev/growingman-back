@@ -19,8 +19,6 @@ export const loginResponseSchema = z.object({
     role: z.string(),
     tenantId: z.string().optional(),
   }),
-  token: z.string().optional(),
-  refreshToken: z.string().optional(),
 });
 
 export const refreshResponseSchema = z.object({
@@ -32,10 +30,10 @@ export const registerSchema = z.object({
   fullName: z.string().trim().min(3, 'Nome deve ter pelo menos 3 caracteres'),
   email: z.string().trim().toLowerCase().email(),
   phone: z.string().min(10),
-  // SEC: senha mínima de 8 caracteres para segurança adequada.
+  // Senhas novas exigem comprimento suficiente contra ataques de força bruta.
   password: z
     .string()
-    .min(8, 'Senha deve ter pelo menos 8 caracteres'),
+    .min(12, 'Senha deve ter pelo menos 12 caracteres'),
   specialties: z.array(z.string()).optional(),
   commissionPercentage: z.number().min(0).max(100).optional(),
 });
@@ -45,7 +43,7 @@ export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, 'Senha atual é obrigatória'),
   newPassword: z
     .string()
-    .min(8, 'Nova senha deve ter pelo menos 8 caracteres'),
+    .min(12, 'Nova senha deve ter pelo menos 12 caracteres'),
 });
 
 export const checkAdminExistsResponseSchema = z.object({
@@ -61,7 +59,7 @@ export const resetPasswordSchema = z.object({
   token: z.string().min(1),
   newPassword: z
     .string()
-    .min(8, 'Nova senha deve ter pelo menos 8 caracteres'),
+    .min(12, 'Nova senha deve ter pelo menos 12 caracteres'),
 });
 
 // ── Login por PIN (Cliente) ──────────────────────────────────────────────────

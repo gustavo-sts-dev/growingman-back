@@ -1,6 +1,5 @@
 # Ignora dependências instaladas localmente
 node_modules
-dist
 coverage
 npm-debug.log
 yarn-error.log
@@ -10,6 +9,8 @@ pnpm-debug.log
 # Ignora variáveis de ambiente locais e segredos
 .env
 .env.*
+!.env.example
+!.env.production.example
 
 # Ignora arquivos de configuração do editor e sistema
 .vscode
@@ -20,10 +21,10 @@ pnpm-debug.log
 # Ignora logs e artefatos de build
 logs
 *.log
+deploy-backups
 
 # Ignora documentação e arquivos do git
 .git
 .gitignore
 README.md
-Dockerfile
 .dockerignore

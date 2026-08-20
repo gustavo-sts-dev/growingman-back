@@ -7,7 +7,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.withTypeProvider<ZodTypeProvider>().post('/login', {
     config: {
       rateLimit: {
-        max: 5,
+        max: 75,
         timeWindow: '15 minutes'
       }
     },

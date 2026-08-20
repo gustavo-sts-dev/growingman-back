@@ -8,8 +8,15 @@ import bcrypt from "bcryptjs";
 import { connectRedis } from "../../../config/redis-client";
 import { whatsappService } from "../../../shared/services/whatsapp.service";
 import { emailService } from "../../../shared/services/email.service";
-import { IUserRepository, userRepository } from "../repositories/user.repository";
-import { changePasswordSchema, forgotPasswordSchema, resetPasswordSchema } from "../schemas/auth.schema";
+import {
+  IUserRepository,
+  userRepository,
+} from "../repositories/user.repository";
+import {
+  changePasswordSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+} from "../schemas/auth.schema";
 
 // TTL (segundos) do token de reset de senha guardado no Redis.
 const PASSWORD_RESET_TTL_SECONDS = 30 * 60; // 30 minutos
@@ -26,9 +33,13 @@ export class AuthService {
   constructor(
     private app: FastifyInstance,
     private userRepo: IUserRepository = userRepository,
-  ) { }
+  ) {}
 
-  async login(credentials: z.infer<typeof loginSchema>, userAgent: string, ipAddress: string) {
+  async login(
+    credentials: z.infer<typeof loginSchema>,
+    userAgent: string,
+    ipAddress: string,
+  ) {
     const { email, password } = credentials;
 
     const user = await this.userRepo.findByEmail(email);
@@ -37,7 +48,10 @@ export class AuthService {
       throw new AppError("E-mail ou senha inválidos", 401);
     }
 
-    const isPasswordValid = await bcrypt.compare(password as string, user.password_hash);
+    const isPasswordValid = await bcrypt.compare(
+      password as string,
+      user.password_hash,
+    );
     if (!isPasswordValid) {
       throw new AppError("E-mail ou senha inválidos", 401);
     }
@@ -52,7 +66,7 @@ export class AuthService {
         name: user.name,
         email: user.email,
         role: user.role,
-        tenantId: user.tenant_id
+        tenantId: user.tenant_id,
       },
     };
   }
@@ -70,7 +84,9 @@ export class AuthService {
     if (decoded.nonce) {
       const redis = await connectRedis().catch(() => undefined);
       if (redis) {
-        const revoked = await redis.get(`${REVOKED_KEY_PREFIX}${decoded.nonce}`);
+        const revoked = await redis.get(
+          `${REVOKED_KEY_PREFIX}${decoded.nonce}`,
+        );
         if (revoked) {
           throw new AppError("Sessão expirada ou inválida", 401);
         }
@@ -129,7 +145,9 @@ export class AuthService {
     return { exists: count > 0 };
   }
 
-  async register() { throw new AppError("Not implemented yet", 501); }
+  async register() {
+    throw new AppError("Not implemented yet", 501);
+  }
 
   /**
    * Troca a senha de um usuário autenticado. Valida a senha atual via bcrypt
@@ -196,14 +214,16 @@ export class AuthService {
 
     const sent = await emailService.send({
       to: user.email,
-      subject: "Recuperação de senha - Icon",
+      subject: "Recuperação de senha - Growingman",
       html: this.buildResetEmailHtml(user.name, link),
       text: `Você solicitou a redefinição da sua senha. Acesse o link para continuar (válido por 30 minutos): ${link}`,
     });
 
     // Em dev, sem Resend configurada, loga o link para permitir o teste manual.
     if (!sent && env.NODE_ENV !== "production") {
-      console.log(`[forgotPassword][dev] Link de reset para ${user.email}: ${link}`);
+      console.log(
+        `[forgotPassword][dev] Link de reset para ${user.email}: ${link}`,
+      );
     }
 
     return genericResponse;
@@ -284,7 +304,10 @@ export class AuthService {
     await redis.set(this.otpKey(tenantId, phone), pin, "EX", 5 * 60);
 
     const message = `Seu código de acesso é: ${pin}\nVálido por 5 minutos.`;
-    const sent = await whatsappService.sendText(this.normalizePhone(phone), message);
+    const sent = await whatsappService.sendText(
+      this.normalizePhone(phone),
+      message,
+    );
 
     if (!sent && env.NODE_ENV !== "production") {
       // Em dev sem WhatsApp configurado, facilita o teste.
@@ -298,7 +321,12 @@ export class AuthService {
    * Valida o PIN; se correto, encontra ou cria o cliente (User CLIENT) no tenant
    * e devolve um par de tokens — mesmo formato do login do admin.
    */
-  async verifyCustomerPin(phone: string, pin: string, tenantId: string, name?: string) {
+  async verifyCustomerPin(
+    phone: string,
+    pin: string,
+    tenantId: string,
+    name?: string,
+  ) {
     const redis = await connectRedis();
     if (!redis) {
       throw new AppError("Serviço de OTP indisponível (Redis).", 503);
@@ -319,13 +347,22 @@ export class AuthService {
     let user = await this.userRepo.findClientByPhone(tenantId, normalizedPhone);
 
     if (!user) {
-      user = await this.userRepo.createClient(tenantId, name?.trim() || "Cliente", normalizedPhone);
+      user = await this.userRepo.createClient(
+        tenantId,
+        name?.trim() || "Cliente",
+        normalizedPhone,
+      );
     }
 
     const [accessToken, refreshToken] = await this.generateTokenPair(user);
 
     return {
-      user: { id: user.id, name: user.name, phone: user.phone, role: user.role },
+      user: {
+        id: user.id,
+        name: user.name,
+        phone: user.phone,
+        role: user.role,
+      },
       token: accessToken,
       refreshToken,
     };

@@ -15,7 +15,6 @@ export const presignUploadSchema = z.object({
     'image/jpeg',
     'image/png',
     'image/webp',
-    'image/svg+xml',
   ]),
 });
 

@@ -149,4 +149,34 @@ describe('MercadoPagoService', () => {
       ).rejects.toMatchObject({ statusCode: 404 });
     });
   });
+
+  describe('createCreditCheckoutPreference', () => {
+    it('returns the hosted credit checkout URL and keeps card data out of the app', async () => {
+      fetchMock.mockResolvedValue(mockResponse(true, {
+        id: 'pref-123',
+        init_point: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-123',
+      }));
+
+      const result = await service.createCreditCheckoutPreference({
+        accessToken: ACCESS_TOKEN,
+        value: 85.5,
+        description: 'Atendimento Corte',
+        payerEmail: 'cliente@example.com',
+        externalReference: 'booking-1',
+        notificationUrl: 'https://api.example.com/api/webhooks/mercadopago?bookingId=booking-1',
+      });
+
+      expect(result).toEqual({
+        preferenceId: 'pref-123',
+        checkoutUrl: 'https://www.mercadopago.com.br/checkout/v1/redirect?pref_id=pref-123',
+      });
+      const [url, options] = fetchMock.mock.calls[0];
+      expect(url).toContain('/checkout/preferences');
+      const body = JSON.parse(options.body);
+      expect(body.items[0]).toMatchObject({ quantity: 1, unit_price: 85.5, currency_id: 'BRL' });
+      expect(body.external_reference).toBe('booking-1');
+      expect(body.notification_url).toContain('bookingId=booking-1');
+      expect(body.payment_methods.excluded_payment_types).toContainEqual({ id: 'bank_transfer' });
+    });
+  });
 });

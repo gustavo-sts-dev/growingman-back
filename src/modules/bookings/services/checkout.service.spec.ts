@@ -20,6 +20,12 @@ vi.mock('../../../shared/plugins/prisma', () => {
     user: {
       update: vi.fn(),
     },
+    cashRegister: {
+      findFirst: vi.fn(),
+    },
+    transaction: {
+      create: vi.fn(),
+    },
     // Executa o callback passando o próprio mock como `tx`.
     $transaction: vi.fn((cb: any) => cb(prismaMock)),
   };
@@ -44,6 +50,9 @@ const confirmedBooking = {
   id: BOOKING_ID,
   status: 'CONFIRMED',
   client_id: 'client-id',
+  total_amount: 100,
+  // Sem Payment APPROVED = pagou no balcão → checkout exige paymentMethod.
+  payments: [] as { status: string }[],
   items: [
     {
       id: 'item-1',
@@ -57,6 +66,8 @@ const confirmedBooking = {
   ],
 };
 
+const OPEN_REGISTER = { id: 'register-1', status: 'OPEN' };
+
 describe('CheckoutService', () => {
   let checkoutService: CheckoutService;
 
@@ -68,12 +79,14 @@ describe('CheckoutService', () => {
     // PERF-1-1: finalizeBooking agora pré-carrega TODOS os overrides em uma
     // única query (findMany) em vez de um findUnique por item no loop.
     mockedPrisma.barberItemOverride.findMany.mockResolvedValue([] as any);
+    // Caixa aberto por padrão: a receita do corte precisa de um caixa.
+    mockedPrisma.cashRegister.findFirst.mockResolvedValue(OPEN_REGISTER as any);
   });
 
   it('should finalize a CONFIRMED booking: set COMPLETED, ledger commission and fidelity points', async () => {
     mockedPrisma.booking.findUnique.mockResolvedValue(confirmedBooking as any);
 
-    const result = await checkoutService.finalizeBooking(BOOKING_ID);
+    const result = await checkoutService.finalizeBooking(BOOKING_ID, 'CASH');
 
     // (a) booking vira COMPLETED
     expect(mockedPrisma.booking.update).toHaveBeenCalledWith({
@@ -99,6 +112,8 @@ describe('CheckoutService', () => {
 
     expect(result).toEqual({
       message: 'Checkout realizado com sucesso e comissões registradas.',
+      paidOnline: false,
+      paymentMethod: 'CASH',
     });
   });
 
@@ -113,13 +128,82 @@ describe('CheckoutService', () => {
       },
     ] as any);
 
-    await checkoutService.finalizeBooking(BOOKING_ID);
+    await checkoutService.finalizeBooking(BOOKING_ID, 'CASH');
 
     expect(mockedPrisma.commissionLedger.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ amount_due: 30 }),
       })
     );
+  });
+
+  it('lança a receita do corte no caixa aberto com o método informado', async () => {
+    mockedPrisma.booking.findUnique.mockResolvedValue(confirmedBooking as any);
+
+    await checkoutService.finalizeBooking(BOOKING_ID, 'CREDIT_CARD');
+
+    expect(mockedPrisma.transaction.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        tenant_id: TENANT_ID,
+        cash_register_id: OPEN_REGISTER.id,
+        type: 'INCOME',
+        amount: 100,
+        payment_method: 'CREDIT_CARD',
+      }),
+    });
+  });
+
+  it('exige a forma de pagamento quando o corte NÃO foi pago online', async () => {
+    mockedPrisma.booking.findUnique.mockResolvedValue(confirmedBooking as any);
+
+    await expect(
+      checkoutService.finalizeBooking(BOOKING_ID)
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia o checkout quando não há caixa aberto', async () => {
+    mockedPrisma.booking.findUnique.mockResolvedValue(confirmedBooking as any);
+    mockedPrisma.cashRegister.findFirst.mockResolvedValue(null as any);
+
+    await expect(
+      checkoutService.finalizeBooking(BOOKING_ID, 'CASH')
+    ).rejects.toMatchObject({ statusCode: 400 });
+
+    expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  // Corte pago online: o webhook do PIX já lançou o INCOME. Repetir aqui contaria
+  // o mesmo dinheiro 2× no fechamento do dia.
+  it('NÃO duplica a receita quando o corte já foi pago online', async () => {
+    mockedPrisma.booking.findUnique.mockResolvedValue({
+      ...confirmedBooking,
+      payments: [{ status: 'APPROVED' }],
+    } as any);
+
+    const result = await checkoutService.finalizeBooking(BOOKING_ID);
+
+    expect(result.paidOnline).toBe(true);
+    expect(mockedPrisma.transaction.create).not.toHaveBeenCalled();
+    // ...mas o corte fecha normalmente: status + comissão continuam.
+    expect(mockedPrisma.booking.update).toHaveBeenCalledWith({
+      where: { id: BOOKING_ID },
+      data: { status: 'COMPLETED' },
+    });
+    expect(mockedPrisma.commissionLedger.create).toHaveBeenCalled();
+  });
+
+  it('pago online dispensa caixa aberto e método de pagamento', async () => {
+    mockedPrisma.booking.findUnique.mockResolvedValue({
+      ...confirmedBooking,
+      payments: [{ status: 'APPROVED' }],
+    } as any);
+    mockedPrisma.cashRegister.findFirst.mockResolvedValue(null as any);
+
+    await expect(checkoutService.finalizeBooking(BOOKING_ID)).resolves.toMatchObject({
+      paidOnline: true,
+    });
   });
 
   it('should throw AppError 400 when the booking is not CONFIRMED', async () => {

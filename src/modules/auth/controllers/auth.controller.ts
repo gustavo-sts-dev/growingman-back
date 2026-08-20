@@ -1,19 +1,27 @@
-import { FastifyReply, FastifyRequest } from 'fastify';
-import { AuthService } from '../services/auth.service';
-import { prisma } from '../../../shared/plugins/prisma';
-import { requireUserId } from '../../../shared/utils/require-tenant';
+import { FastifyReply, FastifyRequest } from "fastify";
+import { AuthService } from "../services/auth.service";
+import { prisma } from "../../../shared/plugins/prisma";
+import { requireUserId } from "../../../shared/utils/require-tenant";
 
-import { loginSchema, registerSchema, changePasswordSchema, requestPinSchema, verifyPinSchema, forgotPasswordSchema, resetPasswordSchema } from '../schemas/auth.schema';
-import { z } from 'zod';
+import {
+  loginSchema,
+  registerSchema,
+  changePasswordSchema,
+  requestPinSchema,
+  verifyPinSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+} from "../schemas/auth.schema";
+import { z } from "zod";
 
-import { env } from '../../../config/env';
+import { env } from "../../../config/env";
 
 export class AuthController {
   /**
    * Opções compartilhadas dos cookies de auth.
    *
-   * IMPORTANTE (cross-site): frontend (www.icon-style.com.br) e backend
-   * (icon-style-backend.vercel.app) estão em domínios DIFERENTES. Cookies com
+   * IMPORTANTE (cross-site): frontend (www.growingman-style.com.br) e backend
+   * (growingman-style-backend.vercel.app) estão em domínios DIFERENTES. Cookies com
    * `SameSite=Lax` só são enviados em navegações top-level (GET), NUNCA em
    * requisições `fetch`/XHR cross-site — que é como o frontend fala com a API
    * (`credentials: "include"`). Forçar "lax" em produção quebrava o cookie
@@ -28,7 +36,8 @@ export class AuthController {
   private cookieOptions() {
     const isProduction = env.NODE_ENV === "production";
     const sameSite = env.COOKIE_SAME_SITE;
-    const secure = sameSite === "none" ? true : (isProduction ? true : env.COOKIE_SECURE);
+    const secure =
+      sameSite === "none" ? true : isProduction ? true : env.COOKIE_SECURE;
 
     return { sameSite, secure };
   }
@@ -42,14 +51,14 @@ export class AuthController {
 
     reply.setCookie("accessToken", accessToken, {
       path: env.COOKIE_PATH,
-      httpOnly: env.COOKIE_HTTP_ONLY,
+      httpOnly: true,
       secure,
       sameSite,
       maxAge: 15 * 60, // 15 minutos
     });
     reply.setCookie("refreshToken", refreshToken, {
       path: env.COOKIE_PATH,
-      httpOnly: env.COOKIE_HTTP_ONLY,
+      httpOnly: true,
       secure,
       sameSite,
       maxAge: 7 * 24 * 60 * 60, // 7 dias
@@ -75,7 +84,6 @@ export class AuthController {
 
     return reply.send({
       user: result.user,
-      token: result.token,
     });
   };
 
@@ -112,7 +120,7 @@ export class AuthController {
     const result = await authService.refresh(refreshToken);
 
     this.setCookies(reply, result.token, result.refreshToken);
-    return reply.send({ message: "Token refreshed", token: result.token });
+    return reply.send({ message: "Token refreshed" });
   };
 
   logout = async (req: FastifyRequest, reply: FastifyReply) => {
@@ -122,14 +130,14 @@ export class AuthController {
       req.cookies.refreshToken || (req.body as any)?.refreshToken;
 
     if (refreshToken) {
-      await authService.logout(refreshToken).catch(() => { });
+      await authService.logout(refreshToken).catch(() => {});
     }
     const { sameSite, secure } = this.cookieOptions();
     const cookieOptions = {
       path: env.COOKIE_PATH,
       secure,
       sameSite,
-      httpOnly: env.COOKIE_HTTP_ONLY,
+      httpOnly: true,
       expires: new Date(0),
     };
     reply.setCookie("accessToken", "", cookieOptions);
@@ -209,11 +217,16 @@ export class AuthController {
   ) => {
     const authService = new AuthService(req.server);
     const { phone, pin, tenantId, name } = req.body;
-    const result = await authService.verifyCustomerPin(phone, pin, tenantId, name);
+    const result = await authService.verifyCustomerPin(
+      phone,
+      pin,
+      tenantId,
+      name,
+    );
 
     this.setCookies(reply, result.token, result.refreshToken);
 
-    return reply.send({ user: result.user, token: result.token });
+    return reply.send({ user: result.user });
   };
 }
 
