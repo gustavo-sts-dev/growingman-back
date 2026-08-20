@@ -7,6 +7,12 @@ FROM node:${NODE_VERSION}-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 
+# Sem isto o corepack pode ficar esperando confirmação ao baixar o pnpm e o
+# build trava em silêncio — não há TTY para responder. CI=true põe as demais
+# ferramentas em modo não-interativo pela mesma razão.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+ENV CI=true
+
 RUN corepack enable && corepack prepare pnpm@10.24.0 --activate
 
 RUN apt-get update \
@@ -20,8 +26,11 @@ FROM base AS dependencies
 
 COPY package.json pnpm-lock.yaml ./
 
+# `--reporter=append-only`: o padrão do pnpm é um spinner de TTY, que no log do
+# Render não imprime nada. São 590 pacotes — sem isto o passo fica minutos mudo
+# e é impossível distinguir "instalando" de "travado".
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
-    pnpm install --frozen-lockfile
+    pnpm install --frozen-lockfile --reporter=append-only
 
 
 FROM dependencies AS builder
@@ -63,4 +72,12 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
 
 STOPSIGNAL SIGTERM
 ENTRYPOINT ["dumb-init", "--"]
-CMD ["node", "dist/server.js"]
+
+# As migrations rodam aqui, e não num pre-deploy do host, porque o plano free do
+# Render não executa `preDeployCommand`. `migrate deploy` é idempotente: em start
+# sem novidade ele não faz nada. Se o banco estiver fora, o container sai e o
+# Render tenta de novo — melhor do que servir com o schema atrasado.
+#
+# O `exec` é essencial: sem ele o `sh` continua como PID do processo e engole o
+# SIGTERM, quebrando o graceful shutdown implementado no server.ts.
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && exec node dist/server.js"]

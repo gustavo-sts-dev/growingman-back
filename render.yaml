@@ -17,11 +17,12 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     region: oregon # sem região no Brasil; oregon é a mais barata
-    plan: starter # o plano free hiberna e derruba a primeira requisição
+    # Free hiberna após 15 min parado: a primeira requisição depois disso leva
+    # ~50s. Só o banco é pago aqui, por escolha de custo.
+    plan: free
     healthCheckPath: /health/live
-    # Migrations antes de trocar o tráfego para a versão nova. O binário do
-    # Prisma sobrevive ao `pnpm prune --prod` porque está em `dependencies`.
-    preDeployCommand: ./node_modules/.bin/prisma migrate deploy
+    # Sem `preDeployCommand`: o plano free não o executa. As migrations foram
+    # para o CMD do Dockerfile, que roda em qualquer plano.
     envVars:
       - key: NODE_ENV
         value: production
