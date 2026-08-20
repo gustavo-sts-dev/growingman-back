@@ -39,7 +39,10 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
 
 FROM dependencies AS builder
 
-ENV NODE_OPTIONS=--max-old-space-size=1536
+# 1536 era mais do que o builder do plano free tem, então o V8 crescia até ser
+# abortado em vez de coletar lixo. Depois de trocar o barril `googleapis` pelo
+# pacote com escopo, o build passa com 512 — 1024 deixa folga com margem.
+ENV NODE_OPTIONS=--max-old-space-size=1024
 
 COPY prisma ./prisma
 COPY prisma.config.ts tsconfig.json tsconfig.typecheck.json ./

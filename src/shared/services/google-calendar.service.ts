@@ -1,7 +1,9 @@
-import { google } from 'googleapis';
+// Pacote com escopo em vez do barril `googleapis`: aquele exporta TODAS as APIs
+// do Google (195 MB de tipos) e estourava a memória do tsc no build do Render.
+import { calendar as calendarApi, auth } from '@googleapis/calendar';
 import { AppError } from '../errors/AppError';
 
-type OAuth2Client = InstanceType<typeof google.auth.OAuth2>;
+type OAuth2Client = InstanceType<typeof auth.OAuth2>;
 
 interface ICalendarEvent {
   summary: string;
@@ -15,7 +17,7 @@ export class GoogleCalendarService {
   private oauth2Client: OAuth2Client;
 
   constructor() {
-    this.oauth2Client = new google.auth.OAuth2(
+    this.oauth2Client = new auth.OAuth2(
       process.env.GOOGLE_CLIENT_ID,
       process.env.GOOGLE_CLIENT_SECRET,
       process.env.GOOGLE_REDIRECT_URI
@@ -127,7 +129,7 @@ export class GoogleCalendarService {
       // Configura as credenciais
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client } as any);
+      const calendar = calendarApi({ version: 'v3', auth: this.oauth2Client } as any);
 
       const event = {
         summary: eventData.summary,
@@ -189,7 +191,7 @@ export class GoogleCalendarService {
     try {
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client } as any);
+      const calendar = calendarApi({ version: 'v3', auth: this.oauth2Client } as any);
 
       const event: any = {};
 
@@ -241,7 +243,7 @@ export class GoogleCalendarService {
     try {
       this._setCredentials(accessToken, refreshToken);
 
-      const calendar = google.calendar({ version: 'v3', auth: this.oauth2Client } as any);
+      const calendar = calendarApi({ version: 'v3', auth: this.oauth2Client } as any);
 
       await calendar.events.delete({
         calendarId: calendarId || 'primary',
