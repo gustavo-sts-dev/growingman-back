@@ -84,6 +84,47 @@ export class FinanceService {
     return this.repo.createTransaction(txData);
   }
 
+  /**
+   * Remove um lançamento do caixa.
+   *
+   * Existe para o dono corrigir engano: valor errado, lançamento duplicado, ou
+   * receita de atendimento que ficou órfã. Sem isso não havia nenhuma forma —
+   * nem automática nem manual — de tirar um lançamento errado do caixa.
+   *
+   * Duas recusas, ambas porque apagar deixaria o sistema pior do que está:
+   *
+   * 1. CAIXA FECHADO. O fechamento gravou um `closing_balance` já conferido
+   *    contra o dinheiro da gaveta. Apagar um lançamento depois faz o histórico
+   *    deixar de bater com aquele saldo, e ninguém consegue mais auditar o dia.
+   *    O caminho certo é um lançamento de ajuste no caixa de hoje.
+   *
+   * 2. PAGAMENTO DE COMISSÃO. Ele deu baixa no ledger (UNPAID → PAID_OUT_MANUAL)
+   *    junto com a criação. Apagar só a transação deixaria comissões marcadas
+   *    como pagas sem nenhum pagamento correspondente — o barbeiro perderia o
+   *    valor sem rastro. Desfazer isso é outra operação, com estorno do ledger.
+   */
+  async deleteTransaction(tenantId: string, transactionId: string) {
+    const found = await this.repo.findTransactionForDeletion(transactionId, tenantId);
+    if (!found) throw new AppError('Lançamento não encontrado', 404);
+
+    if (found.cashRegisterStatus === 'CLOSED') {
+      throw new AppError(
+        'Este lançamento pertence a um caixa já fechado. Registre um lançamento de ajuste no caixa atual em vez de apagá-lo.',
+        400,
+      );
+    }
+
+    if (found.type === 'COMMISSION_PAYMENT') {
+      throw new AppError(
+        'Pagamento de comissão não pode ser apagado: ele já deu baixa nas comissões do profissional.',
+        400,
+      );
+    }
+
+    await this.repo.deleteTransaction(transactionId, tenantId);
+    return { deleted: true };
+  }
+
   async getRecentTransactions(tenantId: string, limit = 50) {
     return this.repo.findRecentTransactions(tenantId, limit);
   }

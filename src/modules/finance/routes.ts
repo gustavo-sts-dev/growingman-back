@@ -1,7 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { financeController } from './controllers/finance.controller';
 import { posController } from './controllers/pos.controller';
-import { openCashRegisterSchema, closeCashRegisterSchema, transactionSchema } from './schemas/finance.schema';
+import { openCashRegisterSchema, closeCashRegisterSchema, transactionSchema, transactionIdParamSchema } from './schemas/finance.schema';
 
 export async function financeRoutes(app: FastifyInstance) {
   app.get('/dashboard', {
@@ -60,6 +60,18 @@ export async function financeRoutes(app: FastifyInstance) {
       security: [{ bearerAuth: [] }],
     },
   }, financeController.getTransactions as any);
+
+  // Só TENANT_ADMIN: apagar lançamento mexe direto no caixa. As recusas
+  // (caixa fechado, pagamento de comissão) estão no service.
+  app.delete('/transactions/:transactionId', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Finance'],
+      summary: 'Delete a financial transaction',
+      params: transactionIdParamSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, financeController.deleteTransaction as any);
 
   app.get('/commissions', {
     onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],

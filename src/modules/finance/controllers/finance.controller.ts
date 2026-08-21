@@ -40,6 +40,16 @@ export class FinanceController {
     return reply.code(201).send(result);
   }
 
+  async deleteTransaction(
+    req: FastifyRequest<{ Params: { transactionId: string } }>,
+    reply: FastifyReply,
+  ) {
+    const tenantId = requireTenantId(req);
+
+    await financeService.deleteTransaction(tenantId, req.params.transactionId);
+    return reply.code(204).send();
+  }
+
   async getTransactions(req: FastifyRequest, reply: FastifyReply) {
     const tenantId = requireTenantId(req);
 

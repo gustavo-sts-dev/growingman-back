@@ -47,6 +47,13 @@ export interface BarberBalanceRow {
  * `createCommissionPayment`. Agregações (groupBy/_sum) vivem aqui; a matemática
  * de saldo e as regras vivem no serviço.
  */
+/** Só o que a regra de exclusão precisa decidir: tipo e situação do caixa. */
+export interface TransactionForDeletion {
+  id: string;
+  type: string;
+  cashRegisterStatus: string | null;
+}
+
 export interface IFinanceRepository {
   findOpenRegister(tenantId: string): Promise<CashRegister | null>;
   findRegisterTransactions(registerId: string): Promise<RegisterTransaction[]>;
@@ -57,6 +64,9 @@ export interface IFinanceRepository {
   createTransaction(data: CreateTransactionData): Promise<Transaction>;
   /** Cria a transação de comissão E baixa o ledger UNPAID → PAID, atomicamente. */
   createCommissionPayment(data: CreateTransactionData): Promise<Transaction>;
+
+  findTransactionForDeletion(id: string, tenantId: string): Promise<TransactionForDeletion | null>;
+  deleteTransaction(id: string, tenantId: string): Promise<void>;
 
   findRecentTransactions(tenantId: string, limit: number): Promise<unknown[]>;
 
@@ -144,6 +154,32 @@ export class PrismaFinanceRepository implements IFinanceRepository {
       });
       return created;
     });
+  }
+
+  async findTransactionForDeletion(
+    id: string,
+    tenantId: string,
+  ): Promise<TransactionForDeletion | null> {
+    const found = await prisma.transaction.findFirst({
+      where: { id, tenant_id: tenantId },
+      select: {
+        id: true,
+        type: true,
+        cash_register: { select: { status: true } },
+      },
+    });
+    if (!found) return null;
+    return {
+      id: found.id,
+      type: found.type,
+      cashRegisterStatus: found.cash_register?.status ?? null,
+    };
+  }
+
+  async deleteTransaction(id: string, tenantId: string): Promise<void> {
+    // tenant_id no where (e não só no id): mesmo com o id certo, transação de
+    // outra barbearia não é apagável.
+    await prisma.transaction.deleteMany({ where: { id, tenant_id: tenantId } });
   }
 
   async findRecentTransactions(tenantId: string, limit: number): Promise<unknown[]> {

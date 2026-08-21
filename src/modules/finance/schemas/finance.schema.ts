@@ -35,3 +35,8 @@ export const transactionSchema = z
 export type OpenCashRegisterInput = z.infer<typeof openCashRegisterSchema>;
 export type CloseCashRegisterInput = z.infer<typeof closeCashRegisterSchema>;
 export type TransactionInput = z.infer<typeof transactionSchema>;
+
+/** Params de DELETE /finance/transactions/:transactionId — a coluna é @db.Uuid. */
+export const transactionIdParamSchema = z.object({
+  transactionId: z.string().uuid('Lançamento inválido'),
+});
