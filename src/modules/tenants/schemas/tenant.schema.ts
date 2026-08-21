@@ -186,11 +186,6 @@ export const updateMyTenantSchema = z.object({
     .enum(['center', 'left', 'image-bg', 'image-split'])
     .nullable()
     .optional(),
-  hero_image_url: webUrl(1024).nullable().optional(),
-  // Faixa fechada: abaixo de 20% a foto vira miniatura ilegível, e acima de 100
-  // ela transborda a coluna. O limite mora aqui para o painel não ser a única
-  // barreira — a API é chamável direto.
-  hero_image_width: z.coerce.number().int().min(20).max(100).optional(),
   show_stats: z.boolean().optional(),
   show_team: z.boolean().optional(),
   show_reviews: z.boolean().optional(),

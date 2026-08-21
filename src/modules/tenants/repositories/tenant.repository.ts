@@ -2,17 +2,24 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '../../../shared/plugins/prisma';
 
 // Select público (página do tenant) — sem campos sensíveis.
-const PUBLIC_TENANT_SELECT = {
+// Exportado para teste: remover um campo daqui não quebra compilação (o tipo
+// PublicTenant só encolhe), então a página pública perderia o dado em silêncio.
+export const PUBLIC_TENANT_SELECT = {
   id: true, name: true, slug: true,
   theme_bg: true, theme_card: true, theme_text: true, theme_title: true,
   theme_button_bg: true, theme_button_text: true, theme_accent: true,
   font_family: true, logo_url: true, site_preset: true, address: true,
-  page_headline: true, page_subheadline: true, hero_layout: true, hero_image_url: true, hero_image_width: true,
+  page_headline: true, page_subheadline: true, hero_layout: true,
   show_stats: true, show_team: true, show_reviews: true,
   stat_clients: true, stat_rating: true, stat_experience: true,
   site_layout: true,
   opening_time: true, closing_time: true, lunch_start: true, lunch_end: true,
   slot_interval_minutes: true,
+  // LGPD Art. 9º: o titular tem que ser informado no momento da coleta. Estes
+  // dois ficavam só no select do DONO, então o painel deixava preencher a
+  // política e a página pública nunca recebia o valor — o aviso era impossível
+  // de exibir mesmo com o campo cheio.
+  privacy_policy_url: true, terms_of_service_url: true,
 } as const;
 
 // Select do dashboard do dono. Inclui mp_access_token só para derivar mp_connected
@@ -22,7 +29,6 @@ const OWNER_TENANT_SELECT = {
   is_active: true,
   cancellation_policy_hours: true,
   global_commission_rate: true,
-  privacy_policy_url: true, terms_of_service_url: true,
   mp_access_token: true, mp_user_id: true,
 } as const;
 

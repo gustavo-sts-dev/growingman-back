@@ -263,7 +263,8 @@ describe('updateMyTenantSchema — limites espelhados do banco', () => {
 });
 
 describe('updateMyTenantSchema — URLs que viram src/href na página pública', () => {
-  const CAMPOS = ['logo_url', 'hero_image_url', 'privacy_policy_url', 'terms_of_service_url'] as const;
+  // hero_image_url saiu do schema junto com a opção de imagem no topo.
+  const CAMPOS = ['logo_url', 'privacy_policy_url', 'terms_of_service_url'] as const;
 
   it.each(CAMPOS)('%s aceita http(s), caminho relativo e vazio', (campo) => {
     for (const ok of ['https://cdn.test/a.png', 'http://cdn.test/a.png', '/uploads/a.png', '']) {
