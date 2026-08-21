@@ -46,6 +46,7 @@ const TENANT_DEFINED_FIELDS = [
   "page_subheadline",
   "hero_layout",
   "hero_image_url",
+  "hero_image_width",
   "show_stats",
   "show_team",
   "show_reviews",

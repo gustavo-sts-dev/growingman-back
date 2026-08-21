@@ -52,33 +52,43 @@ export class BookingController {
     return reply.code(201).send(booking);
   };
 
-  /** Rota pública: nome do cliente já cadastrado com este telefone (ou null). */
+  /**
+   * Rota pública: PRIMEIRO nome do cliente já cadastrado com este telefone.
+   *
+   * O campo se chama `firstName` de propósito — deixa explícito para quem
+   * consumir que isto não é o nome completo e não serve para preencher o
+   * formulário (ver findClientFirstNameByPhone).
+   */
   lookupClient = async (
     req: FastifyRequest<{ Querystring: z.infer<typeof clientLookupQuerySchema> }>,
     reply: FastifyReply,
   ) => {
     const { tenantId, phone } = req.query;
-    const name = await bookingService.findClientNameByPhone(tenantId, phone);
-    return reply.send({ name });
+    const firstName = await bookingService.findClientFirstNameByPhone(tenantId, phone);
+    return reply.send({ firstName });
   };
 
-  getById = async (req: FastifyRequest<{ Params: { bookingId: string }; Querystring: { tenantId?: string } }>, reply: FastifyReply) => {
+  getById = async (req: FastifyRequest<{ Params: { bookingId: string } }>, reply: FastifyReply) => {
     const { bookingId } = req.params;
-    const tenantId = req.user?.tenantId || req.query.tenantId;
 
+    // SEC: rota autenticada — o tenant vem SEMPRE do token, nunca da query.
+    // Havia aqui um fallback `|| req.query.tenantId`. Hoje ele era inalcançável
+    // (o guard garante req.user), mas é o tipo de código que vira vazamento
+    // entre barbearias no dia em que alguém tornar a rota pública.
+    const tenantId = req.user?.tenantId;
     if (!tenantId) throw new AppError('Tenant ID é obrigatório', 400);
 
     const booking = await bookingService.getById(bookingId, tenantId);
     return reply.send(booking);
   };
 
-  list = async (req: FastifyRequest<{ Querystring: z.infer<typeof bookingFilterSchema> & { tenantId?: string } }>, reply: FastifyReply) => {
+  list = async (req: FastifyRequest<{ Querystring: z.infer<typeof bookingFilterSchema> }>, reply: FastifyReply) => {
     const filters = req.query as z.infer<typeof bookingFilterSchema> & {
-      tenantId?: string;
       barberId?: string;
     };
-    const tenantId = req.user?.tenantId || filters.tenantId;
 
+    // SEC: mesmo motivo do getById — rota autenticada, tenant sempre do token.
+    const tenantId = req.user?.tenantId;
     if (!tenantId) throw new AppError('Tenant ID é obrigatório', 400);
 
     // Se quem está logado for um barbeiro, força o filtro para mostrar só os agendamentos dele.

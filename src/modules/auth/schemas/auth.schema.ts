@@ -1,10 +1,26 @@
 import { z } from 'zod';
 
+/**
+ * Teto de senha.
+ *
+ * SEC: toda rota de senha é pública e roda bcrypt, que é caro de propósito.
+ * Sem teto, o corpo da requisição inteiro vira trabalho de CPU do servidor —
+ * DoS barato. Não muda nada na prática para quem usa: o bcrypt só considera os
+ * primeiros 72 bytes da senha de qualquer jeito.
+ */
+const MAX_SENHA = 128;
+
+/** Telefone: a coluna User.phone é VarChar(20). */
+const MAX_TELEFONE = 20;
+
+/** Nomes e e-mails: as colunas são VarChar(255). */
+const MAX_NOME = 255;
+
 // ── Login ────────────────────────────────────────────────────────────────────
 export const loginSchema = z.object({
   // SEC: normaliza e-mail para evitar duplicatas case-sensitive no banco.
-  email: z.string().trim().toLowerCase().email(),
-  password: z.string().min(1, 'Senha é obrigatória'),
+  email: z.string().trim().toLowerCase().email().max(MAX_NOME),
+  password: z.string().min(1, 'Senha é obrigatória').max(MAX_SENHA),
 });
 
 export const refreshTokenSchema = z.object({
@@ -27,23 +43,26 @@ export const refreshResponseSchema = z.object({
 
 // ── Registro ─────────────────────────────────────────────────────────────────
 export const registerSchema = z.object({
-  fullName: z.string().trim().min(3, 'Nome deve ter pelo menos 3 caracteres'),
-  email: z.string().trim().toLowerCase().email(),
-  phone: z.string().min(10),
+  fullName: z.string().trim().min(3, 'Nome deve ter pelo menos 3 caracteres').max(MAX_NOME),
+  email: z.string().trim().toLowerCase().email().max(MAX_NOME),
+  phone: z.string().min(10).max(MAX_TELEFONE),
   // Senhas novas exigem comprimento suficiente contra ataques de força bruta.
   password: z
     .string()
-    .min(12, 'Senha deve ter pelo menos 12 caracteres'),
-  specialties: z.array(z.string()).optional(),
+    .min(12, 'Senha deve ter pelo menos 12 caracteres')
+    .max(MAX_SENHA),
+  // Array com teto: sem isso cabiam milhares de especialidades num corpo só.
+  specialties: z.array(z.string().max(60)).max(20).optional(),
   commissionPercentage: z.number().min(0).max(100).optional(),
 });
 
 // ── Troca de Senha ───────────────────────────────────────────────────────────
 export const changePasswordSchema = z.object({
-  currentPassword: z.string().min(1, 'Senha atual é obrigatória'),
+  currentPassword: z.string().min(1, 'Senha atual é obrigatória').max(MAX_SENHA),
   newPassword: z
     .string()
-    .min(12, 'Nova senha deve ter pelo menos 12 caracteres'),
+    .min(12, 'Nova senha deve ter pelo menos 12 caracteres')
+    .max(MAX_SENHA),
 });
 
 export const checkAdminExistsResponseSchema = z.object({
@@ -52,27 +71,32 @@ export const checkAdminExistsResponseSchema = z.object({
 
 // ── Esqueceu a Senha ─────────────────────────────────────────────────────────
 export const forgotPasswordSchema = z.object({
-  email: z.string().trim().toLowerCase().email(),
+  email: z.string().trim().toLowerCase().email().max(MAX_NOME),
 });
 
 export const resetPasswordSchema = z.object({
-  token: z.string().min(1),
+  // O token é gerado por nós e tem tamanho conhecido; o teto evita gastar
+  // trabalho comparando string arbitrária vinda de fora.
+  token: z.string().min(1).max(512),
   newPassword: z
     .string()
-    .min(12, 'Nova senha deve ter pelo menos 12 caracteres'),
+    .min(12, 'Nova senha deve ter pelo menos 12 caracteres')
+    .max(MAX_SENHA),
 });
 
 // ── Login por PIN (Cliente) ──────────────────────────────────────────────────
 export const requestPinSchema = z.object({
-  phone: z.string().min(10),
+  phone: z.string().min(10).max(MAX_TELEFONE),
   tenantId: z.string().uuid(),
 });
 
 export const verifyPinSchema = z.object({
-  phone: z.string().min(10),
+  phone: z.string().min(10).max(MAX_TELEFONE),
   pin: z.string().length(4),
   tenantId: z.string().uuid(),
-  name: z.string().trim().optional(), // usado para criar o cliente no primeiro acesso
+  // Cria o cliente no primeiro acesso — é escrita em User.name (VarChar 255)
+  // por rota pública, então precisa de teto como qualquer outra entrada.
+  name: z.string().trim().max(MAX_NOME).optional(),
 });
 
 // ── Types Inferidos ──────────────────────────────────────────────────────────

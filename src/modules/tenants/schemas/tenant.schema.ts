@@ -90,17 +90,61 @@ export const siteLayoutSchema = z.object({
   }),
 });
 
+// ── Limites espelhados do banco ──────────────────────────────────────────────
+// As colunas do Tenant têm tamanhos exatos (VarChar(7) nas cores, VarChar(120)
+// na headline, VarChar(20) nas estatísticas...) e o schema não repetia nenhum
+// deles. Valor grande demais só falhava lá no Postgres e voltava como 500 — ou
+// seja, qualquer dono de barbearia gerava erro de servidor à vontade só salvando
+// as configurações. Validar na borda vira 400 com mensagem útil.
+
+/** Cor hexadecimal de 6 dígitos — exatamente os 7 caracteres que a coluna aceita. */
+const hexColor = z
+  .string()
+  .regex(/^#[0-9a-fA-F]{6}$/, 'Use uma cor hexadecimal no formato #1A2B3C');
+
+/**
+ * URL http(s) ou caminho relativo, com teto de tamanho.
+ *
+ * SEC: recusa `javascript:` e `data:`. Estes campos viram `src`/`href` na página
+ * pública da barbearia; aceitar string livre aqui deixa um XSS armado esperando
+ * alguém trocar um `<img>` por um `<a>`. String vazia passa — é como o
+ * formulário representa "não preenchido".
+ */
+const webUrl = (max: number) =>
+  z
+    .string()
+    .max(max)
+    .refine(
+      (v) => v === '' || /^https?:\/\//i.test(v) || v.startsWith('/'),
+      'A URL deve começar com http://, https:// ou /',
+    );
+
 // ── Onboarding SaaS (criação de tenant + admin) ──────────────────────────────
 export const onboardingSchema = z.object({
-  adminName: z.string().min(3),
-  adminEmail: z.string().trim().toLowerCase().email(),
-  adminCpfCnpj: z.string().min(11),
-  adminPassword: z.string().min(12, 'A senha deve ter pelo menos 12 caracteres'),
-  tenantName: z.string().min(3),
+  adminName: z.string().min(3).max(255),
+  adminEmail: z.string().trim().toLowerCase().email().max(255),
+  adminCpfCnpj: z.string().min(11).max(18),
+  // O teto da senha não é frescura: o bcrypt roda a cada tentativa e a rota é
+  // pública, então senha sem limite é CPU do servidor de graça para quem quiser.
+  adminPassword: z
+    .string()
+    .min(12, 'A senha deve ter pelo menos 12 caracteres')
+    .max(128, 'A senha deve ter no máximo 128 caracteres'),
+  tenantName: z.string().min(3).max(255),
   tenantSlug: z
     .string()
     .min(3)
+    .max(63)
     .regex(/^[a-z0-9-]+$/, 'O slug deve conter apenas letras minúsculas, números e hifens'),
+});
+
+/** Params de `GET /tenants/:slug` — mesma regra do slug criado no onboarding. */
+export const tenantSlugParamsSchema = z.object({
+  slug: z
+    .string()
+    .min(3)
+    .max(63)
+    .regex(/^[a-z0-9-]+$/, 'Slug inválido'),
 });
 
 // ── Update do próprio tenant (PATCH /tenants/my) ─────────────────────────────
@@ -109,44 +153,55 @@ export const onboardingSchema = z.object({
 // isso não podem ser setados pelo cliente (mass-assignment protection).
 // Todos opcionais (é um PATCH parcial).
 export const updateMyTenantSchema = z.object({
-  name: z.string().min(1).optional(),
+  name: z.string().min(1).max(255).optional(),
   slug: z
     .string()
+    .min(3)
+    .max(63)
     .regex(/^[a-z0-9-]+$/, 'O slug deve conter apenas letras minúsculas, números e hifens')
     .optional(),
-  theme_bg: z.string().optional(),
-  theme_card: z.string().optional(),
-  theme_text: z.string().optional(),
-  theme_title: z.string().optional(),
-  theme_button_bg: z.string().optional(),
-  theme_button_text: z.string().optional(),
-  theme_accent: z.string().optional(),
+  theme_bg: hexColor.optional(),
+  theme_card: hexColor.optional(),
+  theme_text: hexColor.optional(),
+  theme_title: hexColor.optional(),
+  theme_button_bg: hexColor.optional(),
+  theme_button_text: hexColor.optional(),
+  theme_accent: hexColor.optional(),
   font_family: z
     .enum(['Inter', 'Archivo', 'Playfair Display', 'DM Sans', 'Oswald', 'Poppins', 'Space Grotesk'])
     .optional(),
-  logo_url: z.string().nullable().optional(),
+  logo_url: webUrl(1024).nullable().optional(),
   // formNumber: o frontend envia esses numéricos como string ("50") e vazio como "".
   cancellation_policy_hours: formNumber(z.number().int().min(0)).optional(),
   global_commission_rate: formNumber(z.number().min(0).max(100)).optional(),
-  privacy_policy_url: z.string().nullable().optional(),
-  terms_of_service_url: z.string().nullable().optional(),
+  privacy_policy_url: webUrl(1024).nullable().optional(),
+  terms_of_service_url: webUrl(1024).nullable().optional(),
   site_preset: z.enum(['classic', 'editorial', 'showcase', 'split', 'minimal', 'custom']).nullable().optional(),
-  address: z.string().nullable().optional(),
-  page_headline: z.string().nullable().optional(),
-  page_subheadline: z.string().nullable().optional(),
-  hero_layout: z.string().nullable().optional(),
-  hero_image_url: z.string().nullable().optional(),
+  address: z.string().max(255).nullable().optional(),
+  page_headline: z.string().max(120).nullable().optional(),
+  page_subheadline: z.string().max(280).nullable().optional(),
+  // Enum em vez de string livre: são os layouts que o renderizador conhece.
+  // 'image-bg' segue aceito porque tenants antigos ainda têm esse valor gravado.
+  hero_layout: z
+    .enum(['center', 'left', 'image-bg', 'image-split'])
+    .nullable()
+    .optional(),
+  hero_image_url: webUrl(1024).nullable().optional(),
+  // Faixa fechada: abaixo de 20% a foto vira miniatura ilegível, e acima de 100
+  // ela transborda a coluna. O limite mora aqui para o painel não ser a única
+  // barreira — a API é chamável direto.
+  hero_image_width: z.coerce.number().int().min(20).max(100).optional(),
   show_stats: z.boolean().optional(),
   show_team: z.boolean().optional(),
   show_reviews: z.boolean().optional(),
-  stat_clients: z.string().nullable().optional(),
-  stat_rating: z.string().nullable().optional(),
-  stat_experience: z.string().nullable().optional(),
+  stat_clients: z.string().max(20).nullable().optional(),
+  stat_rating: z.string().max(20).nullable().optional(),
+  stat_experience: z.string().max(20).nullable().optional(),
   site_layout: siteLayoutSchema.nullable().optional(),
   // Credenciais Mercado Pago do DONO. string (conectar/trocar) ou null (desconectar).
   // TODO(SEC-6-1): mp_access_token é SEGREDO — cifrar em repouso; nunca devolver cru.
-  mp_access_token: z.string().nullable().optional(),
-  mp_user_id: z.string().nullable().optional(),
+  mp_access_token: z.string().max(255).nullable().optional(),
+  mp_user_id: z.string().max(255).nullable().optional(),
 
   // Expediente / grade de horários. Horários em 'HH:mm' (24h). Almoço aceita null
   // (sem pausa). O intervalo é em minutos (5..240).

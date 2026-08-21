@@ -7,7 +7,7 @@ const PUBLIC_TENANT_SELECT = {
   theme_bg: true, theme_card: true, theme_text: true, theme_title: true,
   theme_button_bg: true, theme_button_text: true, theme_accent: true,
   font_family: true, logo_url: true, site_preset: true, address: true,
-  page_headline: true, page_subheadline: true, hero_layout: true, hero_image_url: true,
+  page_headline: true, page_subheadline: true, hero_layout: true, hero_image_url: true, hero_image_width: true,
   show_stats: true, show_team: true, show_reviews: true,
   stat_clients: true, stat_rating: true, stat_experience: true,
   site_layout: true,

@@ -68,7 +68,30 @@ export function errorHandler(
     }
   }
 
-  // ── 5. Fallback (erro inesperado) ─────────────────────────────────
+  // ── 5. Erros do próprio Fastify que já trazem status de CLIENTE ────
+  // O framework classifica e define `statusCode` para coisas como corpo vazio,
+  // JSON malformado, payload grande demais e rate limit. Sem este bloco tudo
+  // isso caía no fallback e virava 500: o cliente recebia "erro do servidor"
+  // por um erro dele, e o monitoramento enchia de 500 falsos que escondem as
+  // falhas reais. Também é superfície de abuso — qualquer um conseguia gerar
+  // 500 à vontade só mandando requisição malformada.
+  if (
+    typeof error.statusCode === 'number' &&
+    error.statusCode >= 400 &&
+    error.statusCode < 500
+  ) {
+    request.log.warn(
+      { code: error.code, statusCode: error.statusCode, url: request.url },
+      'Client error',
+    );
+    return reply.status(error.statusCode).send({
+      statusCode: error.statusCode,
+      code: error.code ?? 'BAD_REQUEST',
+      message: error.message,
+    });
+  }
+
+  // ── 6. Fallback (erro inesperado) ─────────────────────────────────
   // Usa structured logging do Fastify (Pino) em vez de console.error
   request.log.error(error, 'Unhandled error');
 

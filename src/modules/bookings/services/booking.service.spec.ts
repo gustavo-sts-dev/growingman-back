@@ -757,3 +757,41 @@ describe("BookingService", () => {
     });
   });
 });
+
+// SEC: a rota /client-lookup é pública e responde a qualquer um que saiba o
+// tenantId. O sobrenome não pode sair daqui.
+describe("findClientFirstNameByPhone — não vaza sobrenome", () => {
+  function serviceWith(name: string | null) {
+    const repo: any = {
+      findClientByPhone: vi.fn().mockResolvedValue(name === null ? null : { id: "c1", name }),
+    };
+    return new BookingService(repo);
+  }
+
+  it.each([
+    ["Gustavo Silva Santos", "Gustavo"],
+    ["Maria da Silva", "Maria"],
+    ["  Ana   Paula  ", "Ana"],
+  ])("de %s devolve só %s", async (nomeCompleto, esperado) => {
+    const svc = serviceWith(nomeCompleto);
+    await expect(svc.findClientFirstNameByPhone("t1", "11987654321")).resolves.toBe(esperado);
+  });
+
+  it("nome de uma palavra só passa inteiro (não há sobrenome a esconder)", async () => {
+    await expect(
+      serviceWith("Gustavo").findClientFirstNameByPhone("t1", "11987654321"),
+    ).resolves.toBe("Gustavo");
+  });
+
+  it("telefone sem cadastro devolve null — não distingue de nome vazio", async () => {
+    await expect(
+      serviceWith(null).findClientFirstNameByPhone("t1", "11987654321"),
+    ).resolves.toBeNull();
+  });
+
+  it("cadastro com nome em branco devolve null, não string vazia", async () => {
+    await expect(
+      serviceWith("   ").findClientFirstNameByPhone("t1", "11987654321"),
+    ).resolves.toBeNull();
+  });
+});

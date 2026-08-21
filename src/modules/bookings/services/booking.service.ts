@@ -181,12 +181,25 @@ export class BookingService {
    * para pré-preencher o nome assim que o telefone é digitado, deixando claro de
    * quem é o cadastro em vez de o nome digitado ser silenciosamente ignorado.
    */
-  async findClientNameByPhone(
+  /**
+   * Primeiro nome do cliente já cadastrado com este telefone (ou null).
+   *
+   * SEC: devolve SÓ o primeiro nome, nunca o sobrenome. A rota que consome isto
+   * é pública, então quem souber o tenantId pode varrer faixas de telefone;
+   * entregar "Gustavo" em vez de "Gustavo Silva Santos" derruba muito o valor do
+   * que vaza sem tirar o "bem-vindo de volta" de quem está agendando.
+   *
+   * Por isso o retorno NÃO serve para preencher o campo de nome: o create
+   * sobrescreve o cadastro com o nome enviado, e devolver um nome truncado ao
+   * formulário apagaria o sobrenome do cliente no banco.
+   */
+  async findClientFirstNameByPhone(
     tenantId: string,
     phone: string,
   ): Promise<string | null> {
     const client = await this.repo.findClientByPhone(phone, tenantId);
-    return client?.name ?? null;
+    const firstName = client?.name?.trim().split(/\s+/)[0];
+    return firstName || null;
   }
 
   async create(tenantId: string, data: z.infer<typeof createBookingSchema>) {

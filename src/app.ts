@@ -13,6 +13,7 @@ import { dashboardRoutes } from './modules/dashboard/routes';
 import { paymentRoutes } from './modules/payments/routes';
 import { mpOAuthRoutes, mpOAuthShortCallbackRoute } from './modules/payments/mp-oauth.routes';
 import { tenantRoutes } from './modules/tenants/routes';
+import { adminRoutes } from './modules/admin/routes';
 import { financeRoutes } from './modules/finance/routes';
 import { crmRoutes } from './modules/crm/routes/crm.routes';
 import { uploadRoutes } from './modules/uploads/routes';
@@ -28,6 +29,11 @@ export const app = fastify({
     level: env.LOG_LEVEL,
   },
   trustProxy: true,
+  // Toda rota recebe só JSON pequeno: as imagens sobem direto para o R2 via URL
+  // assinada, então o backend nunca vê um corpo grande legítimo. 256 KB é folga
+  // larga para o maior payload real (o layout do site) e evita que alguém gaste
+  // memória/CPU do servidor mandando megabytes que seriam descartados adiante.
+  bodyLimit: 256 * 1024,
 }).withTypeProvider<ZodTypeProvider>();
 
 app.setValidatorCompiler(validatorCompiler);
@@ -175,6 +181,8 @@ if (env.NODE_ENV !== 'production') {
 
 // ── Route Registration ──────────────────────────────────────────────────────
 app.register(tenantRoutes, { prefix: '/api/tenants' });
+// Painel da plataforma (cross-tenant, restrito a SUPERADMIN).
+app.register(adminRoutes, { prefix: '/api/admin' });
 app.register(authRoutes, { prefix: '/api/auth' });
 app.register(serviceRoutes, { prefix: '/api/services' });
 app.register(barberRoutes, { prefix: '/api/barbers' });

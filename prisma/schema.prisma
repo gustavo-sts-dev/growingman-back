@@ -88,6 +88,10 @@ model Tenant {
   page_subheadline          String?  @db.VarChar(280)
   hero_layout               String   @default("center") @db.VarChar(20) // center | left | image-bg | image-split
   hero_image_url            String?  @db.VarChar(1024)
+  // Largura da imagem do topo, em % da coluna. A ALTURA sai do aspecto do
+  // arquivo enviado — por isso não existe campo para ela: guardar as duas
+  // permitiria uma combinação que distorce a foto.
+  hero_image_width          Int      @default(100)
   show_stats                Boolean  @default(true)
   show_team                 Boolean  @default(true)
   show_reviews              Boolean  @default(true)

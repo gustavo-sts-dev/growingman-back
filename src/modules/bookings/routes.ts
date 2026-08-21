@@ -42,9 +42,15 @@ export async function bookingRoutes(app: FastifyInstance) {
   }, bookingController.create as any);
 
   // Pré-preenche o nome no fluxo público: o telefone é a identidade do cliente.
+  //
+  // SEC: a rota é pública e devolve o NOME de quem tem aquele telefone — ou
+  // seja, quem souber o tenantId pode varrer faixas de número e colher pares
+  // nome↔telefone. O frontend faz UMA consulta por telefone válido (com
+  // debounce), então 10/min cobre de sobra alguém corrigindo o próprio número e
+  // derruba a varredura em massa de 43 mil/dia por IP para ~14 mil.
   app.get('/client-lookup', {
     config: {
-      rateLimit: { max: 30, timeWindow: '1 minute' },
+      rateLimit: { max: 10, timeWindow: '1 minute' },
     },
     schema: {
       tags: ['Bookings'],
