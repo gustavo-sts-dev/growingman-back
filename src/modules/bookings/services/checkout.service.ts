@@ -163,6 +163,9 @@ export class CheckoutService {
             tenant_id: store.tenantId,
             cash_register_id: cashRegisterId,
             barber_profile_id: booking.items[0]?.barber_profile_id ?? null,
+            // Vínculo com o atendimento: é o que permite desfazer esta receita
+            // se o agendamento for cancelado depois de finalizado.
+            booking_id: bookingId,
             type: 'INCOME',
             amount: finalAmount,
             payment_method: paymentMethod,
@@ -177,6 +180,111 @@ export class CheckoutService {
       paidOnline,
       paymentMethod: paidOnline ? null : paymentMethod,
     };
+  }
+
+  /**
+   * Desfaz o que o checkout gravou, quando um atendimento finalizado é cancelado.
+   *
+   * Mora aqui de propósito: é a metade inversa do finalizeBooking, e manter as
+   * duas no mesmo arquivo evita que alguém acrescente um lançamento no checkout
+   * e esqueça de desfazê-lo aqui.
+   *
+   * Desfaz três coisas — receita, comissão e pontos:
+   *
+   * 1. RECEITA. Se o caixa que recebeu ainda está ABERTO, o lançamento é
+   *    apagado: para o dono, cancelar um atendimento é desfazer a venda, e um
+   *    caixa aberto ainda não foi conferido contra o dinheiro da gaveta.
+   *    Se o caixa já foi FECHADO, apagar reescreveria um fechamento já
+   *    conferido — aí entra um contra-lançamento (EXPENSE) no caixa aberto de
+   *    hoje, que é como se corrige isso na prática.
+   *
+   * 2. COMISSÃO. Só as ainda não pagas. Comissão já paga é dinheiro que saiu do
+   *    caixa de verdade; apagar o registro esconderia esse pagamento. Fica e é
+   *    devolvida no relatório para o dono resolver com o profissional.
+   *
+   * 3. PONTOS de fidelidade, recalculados dos mesmos itens que os concederam.
+   */
+  async reverseFinalizedBooking(bookingId: string) {
+    const store = tenantStorage.getStore();
+    if (!store?.tenantId) {
+      throw new AppError('TenantId não encontrado no contexto', 500);
+    }
+
+    return prisma.$transaction(async (tx) => {
+      const receitas = await tx.transaction.findMany({
+        where: { booking_id: bookingId, type: 'INCOME' },
+        include: { cash_register: { select: { id: true, status: true } } },
+      });
+
+      let caixaAberto: { id: string } | null = null;
+      let estornado = 0;
+
+      for (const receita of receitas) {
+        const valor = Number(receita.amount);
+        estornado += valor;
+
+        if (receita.cash_register?.status !== 'CLOSED') {
+          await tx.transaction.delete({ where: { id: receita.id } });
+          continue;
+        }
+
+        // Caixa fechado: contra-lançamento em vez de reescrever o histórico.
+        if (caixaAberto === null) {
+          caixaAberto = await tx.cashRegister.findFirst({
+            where: { tenant_id: store.tenantId, status: 'OPEN' },
+            select: { id: true },
+          });
+        }
+
+        await tx.transaction.create({
+          data: {
+            tenant_id: store.tenantId,
+            cash_register_id: caixaAberto?.id ?? null,
+            barber_profile_id: receita.barber_profile_id,
+            booking_id: bookingId,
+            type: 'EXPENSE',
+            amount: valor,
+            payment_method: receita.payment_method,
+            description: 'Estorno de atendimento cancelado',
+          },
+        });
+      }
+
+      // Comissões: some as pendentes, preserve as já pagas.
+      const comissoesPagas = await tx.commissionLedger.count({
+        where: { booking_item: { booking_id: bookingId }, status: { not: 'UNPAID' } },
+      });
+      await tx.commissionLedger.deleteMany({
+        where: { booking_item: { booking_id: bookingId }, status: 'UNPAID' },
+      });
+
+      // Pontos: recalcula dos mesmos itens que os concederam no checkout.
+      const itens = await tx.bookingItem.findMany({
+        where: { booking_id: bookingId },
+        select: { catalog_item: { select: { fidelity_points_earned: true } } },
+      });
+      const pontos = itens.reduce(
+        (total, item) => total + (item.catalog_item?.fidelity_points_earned ?? 0),
+        0,
+      );
+
+      const booking = await tx.booking.findUnique({
+        where: { id: bookingId },
+        select: { client_id: true, client: { select: { fidelity_points: true } } },
+      });
+
+      if (booking?.client_id && pontos > 0) {
+        // `decrement` puro deixaria o saldo negativo se o cliente já tivesse
+        // resgatado os pontos deste atendimento. Piso em zero.
+        const atuais = booking.client?.fidelity_points ?? 0;
+        await tx.user.update({
+          where: { id: booking.client_id },
+          data: { fidelity_points: Math.max(0, atuais - pontos) },
+        });
+      }
+
+      return { estornado, pontosRevertidos: pontos, comissoesPagasMantidas: comissoesPagas };
+    });
   }
 }
 

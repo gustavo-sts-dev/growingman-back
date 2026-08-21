@@ -16,6 +16,12 @@ vi.mock('../../../shared/plugins/prisma', () => {
     },
     commissionLedger: {
       create: vi.fn(),
+      // Estorno: comissão paga é preservada, pendente é removida.
+      count: vi.fn(),
+      deleteMany: vi.fn(),
+    },
+    bookingItem: {
+      findMany: vi.fn(),
     },
     user: {
       update: vi.fn(),
@@ -25,6 +31,8 @@ vi.mock('../../../shared/plugins/prisma', () => {
     },
     transaction: {
       create: vi.fn(),
+      findMany: vi.fn(),
+      delete: vi.fn(),
     },
     // Executa o callback passando o próprio mock como `tx`.
     $transaction: vi.fn((cb: any) => cb(prismaMock)),
@@ -251,5 +259,135 @@ describe('CheckoutService', () => {
     ).rejects.toMatchObject({ statusCode: 500 });
 
     expect(mockedPrisma.booking.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Estorno: cancelar um atendimento JÁ FINALIZADO precisa desfazer o que o
+// checkout gravou. Antes disso o valor continuava no caixa, a comissão seguia
+// devida ao barbeiro e o cliente ficava com pontos de um corte que não houve.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('CheckoutService.reverseFinalizedBooking', () => {
+  let service: CheckoutService;
+
+  /** Receita de R$100 lançada num caixa com o status informado. */
+  function receitaEm(status: 'OPEN' | 'CLOSED') {
+    return {
+      id: 'tx-1',
+      amount: 100,
+      barber_profile_id: 'barber-profile-id',
+      payment_method: 'CASH',
+      cash_register: { id: 'caixa-1', status },
+    };
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new CheckoutService();
+    mockedTenantStorage.getStore.mockReturnValue({ tenantId: TENANT_ID } as any);
+    (mockedPrisma.$transaction as any).mockImplementation((cb: any) => cb(mockedPrisma));
+
+    // Padrões: sem comissão paga, um item que concedeu 10 pontos, cliente com 30.
+    mockedPrisma.commissionLedger.count.mockResolvedValue(0 as any);
+    mockedPrisma.commissionLedger.deleteMany.mockResolvedValue({ count: 1 } as any);
+    mockedPrisma.bookingItem.findMany.mockResolvedValue([
+      { catalog_item: { fidelity_points_earned: 10 } },
+    ] as any);
+    mockedPrisma.booking.findUnique.mockResolvedValue({
+      client_id: 'client-id',
+      client: { fidelity_points: 30 },
+    } as any);
+  });
+
+  it('caixa ABERTO: apaga o lançamento em vez de deixar o valor no caixa', async () => {
+    mockedPrisma.transaction.findMany.mockResolvedValue([receitaEm('OPEN')] as any);
+
+    const resultado = await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(mockedPrisma.transaction.delete).toHaveBeenCalledWith({ where: { id: 'tx-1' } });
+    expect(mockedPrisma.transaction.create).not.toHaveBeenCalled();
+    expect(resultado.estornado).toBe(100);
+  });
+
+  it('caixa FECHADO: lança contra-lançamento em vez de reescrever o fechamento', async () => {
+    // Apagar aqui mudaria os números de um caixa já conferido contra a gaveta.
+    mockedPrisma.transaction.findMany.mockResolvedValue([receitaEm('CLOSED')] as any);
+    mockedPrisma.cashRegister.findFirst.mockResolvedValue({ id: 'caixa-hoje' } as any);
+
+    await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(mockedPrisma.transaction.delete).not.toHaveBeenCalled();
+    expect(mockedPrisma.transaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          type: 'EXPENSE',
+          amount: 100,
+          cash_register_id: 'caixa-hoje',
+          booking_id: BOOKING_ID,
+        }),
+      }),
+    );
+  });
+
+  it('caixa fechado e nenhum caixa aberto hoje: contra-lançamento sem caixa', async () => {
+    mockedPrisma.transaction.findMany.mockResolvedValue([receitaEm('CLOSED')] as any);
+    mockedPrisma.cashRegister.findFirst.mockResolvedValue(null as any);
+
+    await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(mockedPrisma.transaction.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ cash_register_id: null }),
+      }),
+    );
+  });
+
+  it('remove só a comissão PENDENTE — a paga é dinheiro que já saiu', async () => {
+    mockedPrisma.transaction.findMany.mockResolvedValue([] as any);
+    mockedPrisma.commissionLedger.count.mockResolvedValue(1 as any);
+
+    const resultado = await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(mockedPrisma.commissionLedger.deleteMany).toHaveBeenCalledWith({
+      where: { booking_item: { booking_id: BOOKING_ID }, status: 'UNPAID' },
+    });
+    // Devolve a contagem para o dono resolver com o profissional.
+    expect(resultado.comissoesPagasMantidas).toBe(1);
+  });
+
+  it('devolve os pontos de fidelidade concedidos', async () => {
+    mockedPrisma.transaction.findMany.mockResolvedValue([] as any);
+
+    const resultado = await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(mockedPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'client-id' },
+      data: { fidelity_points: 20 }, // 30 - 10
+    });
+    expect(resultado.pontosRevertidos).toBe(10);
+  });
+
+  it('pontos não ficam negativos se o cliente já resgatou', async () => {
+    mockedPrisma.transaction.findMany.mockResolvedValue([] as any);
+    mockedPrisma.booking.findUnique.mockResolvedValue({
+      client_id: 'client-id',
+      client: { fidelity_points: 4 }, // menos do que os 10 concedidos
+    } as any);
+
+    await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(mockedPrisma.user.update).toHaveBeenCalledWith({
+      where: { id: 'client-id' },
+      data: { fidelity_points: 0 },
+    });
+  });
+
+  it('atendimento pago online (sem receita no caixa) não quebra o estorno', async () => {
+    mockedPrisma.transaction.findMany.mockResolvedValue([] as any);
+
+    const resultado = await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(resultado.estornado).toBe(0);
+    expect(mockedPrisma.transaction.delete).not.toHaveBeenCalled();
   });
 });

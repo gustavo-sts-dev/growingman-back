@@ -76,6 +76,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
       await tx.transaction.create({
         data: {
           tenant_id: params.tenantId,
+          booking_id: params.bookingId,
           type: 'INCOME',
           amount: params.amount,
           payment_method: normalizePaymentMethod(params.paymentMethod) as never,

@@ -4,6 +4,7 @@ import { AppError } from "../../../shared/errors/AppError";
 import { prisma } from "../../../shared/plugins/prisma";
 import { blockedSlotRepository } from "../repositories/blocked-slot.repository";
 import { mercadoPagoService } from "../../payments/services/mercadopago.service";
+import { checkoutService } from "./checkout.service";
 
 // Mock do Prisma (client estendido usado pelo service)
 // LAN-C2: create agora roda o recheck de conflito + booking.create dentro de
@@ -657,6 +658,72 @@ describe("BookingService", () => {
         where: { id: BOOKING_ID },
         data: { status: "CANCELLED" },
       });
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Cancelar um atendimento JÁ FINALIZADO precisa desfazer o financeiro.
+    // Antes, o valor continuava no caixa, a comissão seguia devida ao barbeiro
+    // e o cliente ficava com os pontos de um corte que não aconteceu.
+    // ─────────────────────────────────────────────────────────────────────────
+    it("cancelar atendimento FINALIZADO estorna o que o checkout gravou", async () => {
+      const estorno = vi
+        .spyOn(checkoutService, "reverseFinalizedBooking")
+        .mockResolvedValue({
+          estornado: 100,
+          pontosRevertidos: 10,
+          comissoesPagasMantidas: 0,
+        } as any);
+
+      mockedPrisma.booking.findFirst.mockResolvedValue(
+        bookingStartingIn(-2, { status: "COMPLETED" }) as any,
+      );
+      mockedPrisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        cancellation_policy_hours: 2,
+      } as any);
+      mockedPrisma.booking.update.mockResolvedValue({
+        id: BOOKING_ID,
+        status: "CANCELLED",
+      } as any);
+
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "cancelled",
+      );
+
+      expect(estorno).toHaveBeenCalledWith(BOOKING_ID);
+      expect(result.reversal).toMatchObject({ estornado: 100 });
+
+      estorno.mockRestore();
+    });
+
+    it("cancelar atendimento NÃO finalizado não mexe no financeiro", async () => {
+      // Contraprova: sem checkout não há receita, comissão nem pontos a desfazer.
+      const estorno = vi.spyOn(checkoutService, "reverseFinalizedBooking");
+
+      mockedPrisma.booking.findFirst.mockResolvedValue(
+        bookingStartingIn(5, { status: "CONFIRMED" }) as any,
+      );
+      mockedPrisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        cancellation_policy_hours: 2,
+      } as any);
+      mockedPrisma.booking.update.mockResolvedValue({
+        id: BOOKING_ID,
+        status: "CANCELLED",
+      } as any);
+
+      const result = await bookingService.updateStatus(
+        BOOKING_ID,
+        TENANT_ID,
+        "cancelled",
+      );
+
+      expect(estorno).not.toHaveBeenCalled();
+      expect(result.reversal).toBeNull();
+
+      estorno.mockRestore();
     });
 
     it("cancelamento tardio com depósito → withinPolicy false, depositForfeited true", async () => {

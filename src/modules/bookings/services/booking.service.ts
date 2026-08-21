@@ -18,6 +18,7 @@ import {
   parseBrazilianDateTime,
 } from "../../../shared/utils/timezone";
 import type { BusinessHours } from "../utils/availability-grid";
+import { checkoutService } from "./checkout.service";
 
 // V1-S6 / LAN-B5: fonte ÚNICA da noção de "ocupado" na agenda de um barbeiro num dia.
 // Um intervalo ocupado é expresso em MINUTOS DO DIA no fuso da barbearia
@@ -186,11 +187,6 @@ export class BookingService {
   }
 
   /**
-   * Nome do cliente já cadastrado com este telefone (ou null). O front usa isto
-   * para pré-preencher o nome assim que o telefone é digitado, deixando claro de
-   * quem é o cadastro em vez de o nome digitado ser silenciosamente ignorado.
-   */
-  /**
    * Primeiro nome do cliente já cadastrado com este telefone (ou null).
    *
    * SEC: devolve SÓ o primeiro nome, nunca o sobrenome. A rota que consome isto
@@ -357,7 +353,7 @@ export class BookingService {
 
     if (newStatus === "NO_SHOW") {
       const updated = await this.repo.markNoShow(id, booking.client_id);
-      return { booking: updated, withinPolicy: null, depositForfeited: false };
+      return { booking: updated, withinPolicy: null, depositForfeited: false, reversal: null };
     }
 
     if (newStatus === "CANCELLED") {
@@ -374,14 +370,22 @@ export class BookingService {
       // Cancelamento tardio COM sinal → sinal retido. No prazo/sem sinal → nada.
       const depositForfeited = !withinPolicy && depositPaid > 0;
 
+      // Cancelar um atendimento JÁ FINALIZADO precisa desfazer o que o checkout
+      // gravou. Sem isso o valor continuava no caixa, a comissão seguia devida
+      // ao barbeiro e o cliente ficava com os pontos de um corte que não houve.
+      const reversal =
+        booking.status === "COMPLETED"
+          ? await checkoutService.reverseFinalizedBooking(id)
+          : null;
+
       const updated = await this.repo.updateStatus(id, newStatus);
       // TODO (estorno real): withinPolicy && deposit > 0 → devolver via gateway
       // (assíncrono, no webhook REFUNDED). Aqui só sinalizamos.
-      return { booking: updated, withinPolicy, depositForfeited };
+      return { booking: updated, withinPolicy, depositForfeited, reversal };
     }
 
     const updated = await this.repo.updateStatus(id, newStatus);
-    return { booking: updated, withinPolicy: null, depositForfeited: false };
+    return { booking: updated, withinPolicy: null, depositForfeited: false, reversal: null };
   }
 }
 

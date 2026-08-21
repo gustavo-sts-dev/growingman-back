@@ -253,10 +253,11 @@ model Booking {
   created_at               DateTime      @default(now()) @db.Timestamptz()
   updated_at               DateTime      @default(now()) @updatedAt @db.Timestamptz()
 
-  tenant   Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
-  client   User?         @relation(fields: [client_id], references: [id], onDelete: SetNull)
-  items    BookingItem[]
-  payments Payment[]
+  tenant       Tenant        @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  client       User?         @relation(fields: [client_id], references: [id], onDelete: SetNull)
+  items        BookingItem[]
+  payments     Payment[]
+  transactions Transaction[]
 
   @@index([tenant_id])
   @@index([start_time, end_time]) // Crucial para queries de conflito de agenda
@@ -285,6 +286,11 @@ model Transaction {
   tenant_id         String          @db.Uuid
   cash_register_id  String?         @db.Uuid
   barber_profile_id String?         @db.Uuid
+  // Origem do lançamento, quando ele nasceu de um atendimento. Sem esse vínculo
+  // não havia como desfazer a receita de um agendamento cancelado depois de
+  // finalizado — só dava para adivinhar por valor/descrição, o que erra feio
+  // quando dois cortes iguais acontecem no mesmo dia.
+  booking_id        String?         @db.Uuid
   type              TransactionType
   amount            Decimal         @db.Decimal(10, 2)
   payment_method    PaymentMethod   @default(CASH)
@@ -294,10 +300,12 @@ model Transaction {
   tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
   cash_register  CashRegister?  @relation(fields: [cash_register_id], references: [id], onDelete: Cascade)
   barber_profile BarberProfile? @relation(fields: [barber_profile_id], references: [id], onDelete: SetNull)
+  booking        Booking?       @relation(fields: [booking_id], references: [id], onDelete: SetNull)
 
   @@index([tenant_id, type])
   @@index([tenant_id, created_at]) // dashboard financeiro filtra transações do dia por tenant
   @@index([cash_register_id])
+  @@index([booking_id])
 }
 
 model BookingItem {
