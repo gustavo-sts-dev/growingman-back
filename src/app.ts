@@ -22,6 +22,7 @@ import { authPlugin } from './shared/plugins/auth';
 import { authorizationPlugin } from './shared/plugins/authorization';
 import { setupRateLimit } from './config/rate-limit';
 import { prismaBase } from './shared/plugins/prisma';
+import { jsonBodyParser } from './shared/plugins/json-body-parser';
 
 export const app = fastify({
   logger: {
@@ -38,6 +39,9 @@ export const app = fastify({
 
 app.setValidatorCompiler(validatorCompiler);
 app.setSerializerCompiler(serializerCompiler);
+
+// Corpo JSON vazio vale como `{}` — ver jsonBodyParser para o porquê.
+app.addContentTypeParser('application/json', { parseAs: 'string' }, jsonBodyParser);
 
 
 app.get('/', async () => {

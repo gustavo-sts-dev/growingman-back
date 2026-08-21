@@ -14,7 +14,10 @@ import { paymentRequestService } from '../services/payment-request.service';
 import { requireUserId } from '../../../shared/utils/require-tenant';
 import { AppError } from "../../../shared/errors/AppError";
 import { requireTenantId } from "../../../shared/utils/require-tenant";
-import { resolveOptionalTenantId } from "../../../shared/utils/resolve-tenant";
+import {
+  resolveOptionalTenantId,
+  verifiedSessionPayload,
+} from "../../../shared/utils/resolve-tenant";
 import {
   getBrazilianTimeParts,
   getBrazilianYMD,
@@ -48,7 +51,15 @@ export class BookingController {
       throw new AppError('Tenant ID é obrigatório', 400);
     }
 
-    const booking = await bookingService.create(tenantId, req.body);
+    // A janela de MAX_ADVANCE_DAYS vale para quem agenda pela página pública.
+    // O painel é dispensado: lá a data do agendamento é a data que a recepção
+    // está navegando na agenda, e limitar isso quebraria o uso normal do dono.
+    // Sem sessão válida = página pública, então a regra vale (fail-closed).
+    const doPainel = verifiedSessionPayload(req) !== null;
+
+    const booking = await bookingService.create(tenantId, req.body, {
+      enforceAdvanceLimit: !doPainel,
+    });
     return reply.code(201).send(booking);
   };
 

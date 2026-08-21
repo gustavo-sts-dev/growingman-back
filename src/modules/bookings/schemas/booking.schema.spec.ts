@@ -156,4 +156,30 @@ describe('availabilityQuerySchema — consultada a cada clique no calendário', 
         .success,
     ).toBe(false);
   });
+
+  // REGRESSÃO: apertar serviceId para uuid derrubou a grade do painel, que monta
+  // os horários de todos os barbeiros ANTES de qualquer serviço ser escolhido e
+  // por isso manda a sentinela 'any'. A consulta virava 400, o front caía no
+  // catch e pintava todos os horários como "Indisponível".
+  it("aceita a sentinela 'any' que o painel manda como serviço", () => {
+    expect(
+      availabilityQuerySchema.safeParse({
+        barberId: BARBEIRO,
+        serviceId: 'any',
+        date: '2026-09-01',
+      }).success,
+    ).toBe(true);
+  });
+
+  it("'any' é a ÚNICA sentinela aceita — o resto continua tendo que ser uuid", () => {
+    for (const invalido of ['all', 'todos', '', 'qualquer']) {
+      expect(
+        availabilityQuerySchema.safeParse({
+          barberId: BARBEIRO,
+          serviceId: invalido,
+          date: '2026-09-01',
+        }).success,
+      ).toBe(false);
+    }
+  });
 });

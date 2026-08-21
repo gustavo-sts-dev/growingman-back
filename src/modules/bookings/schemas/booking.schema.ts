@@ -92,10 +92,15 @@ export const clientLookupQuerySchema = z.object({
   phone: z.string().regex(/^\d{10,11}$/, 'Telefone deve ter 10 ou 11 dígitos'),
 });
 
-// Rota pública consultada a cada clique no calendário — mesma regra dos demais:
-// id é uuid, data é AAAA-MM-DD. Sem isso, lixo na query virava erro do Postgres.
+// Rota consultada a cada clique no calendário — mesma regra dos demais: id é
+// uuid, data é AAAA-MM-DD. Sem isso, lixo na query virava erro do Postgres.
 export const availabilityQuerySchema = z.object({
   barberId: z.string().uuid(),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data deve estar em AAAA-MM-DD'),
-  serviceId: z.string().uuid()
+  // 'any' é SENTINELA, não lixo: a grade do painel monta os horários de todos os
+  // barbeiros antes de qualquer serviço ser escolhido, e nesse caso o serviço é
+  // desconhecido (getServiceDuration cai na duração padrão de 30min).
+  // Exigir uuid aqui derruba a consulta do painel, o front cai no catch e pinta
+  // TODOS os horários como indisponíveis.
+  serviceId: z.union([z.literal('any'), z.string().uuid()]),
 });

@@ -28,30 +28,37 @@ export function resolveOptionalTenantId(
 
   if (explicitTenantId) return explicitTenantId;
 
-  // SEC: Usa jwt.verify() em vez de jwt.decode() — decode sem verificar
-  // assinatura aceita tokens forjados. O verify valida a assinatura e o TTL.
-  // Wrappado em try-catch: se o token estiver expirado/inválido, ignora
-  // silenciosamente (é best-effort para rotas públicas, não autorização).
-  const cookieToken = req.cookies?.accessToken;
-  if (cookieToken) {
+  return verifiedSessionPayload(req)?.tenantId;
+}
+
+/**
+ * Payload do JWT da sessão, ou `null` quando não há sessão válida.
+ *
+ * Serve para rotas PÚBLICAS distinguirem "veio da página pública, sem login" de
+ * "veio do painel, com sessão" — elas não têm `app.authenticate`, então
+ * `req.user` está sempre vazio e não serve como sinal.
+ *
+ * SEC: usa jwt.verify() e não jwt.decode(). O decode não confere assinatura,
+ * então aceitaria um token forjado à mão. Falha em silêncio (retorna null) se o
+ * token estiver expirado ou inválido: aqui é best-effort para rota pública, não
+ * autorização — quem autoriza é o `app.authenticate` das rotas protegidas.
+ */
+export function verifiedSessionPayload(req: FastifyRequest): any | null {
+  const candidatos = [
+    req.cookies?.accessToken,
+    req.headers.authorization?.startsWith('Bearer ')
+      ? req.headers.authorization.slice(7)
+      : undefined,
+  ];
+
+  for (const token of candidatos) {
+    if (!token) continue;
     try {
-      const decoded: any = req.server.jwt.verify(cookieToken);
-      if (decoded?.tenantId) return decoded.tenantId;
+      return req.server.jwt.verify(token);
     } catch {
-      // Cookie inválido/expirado: ignora e tenta os próximos fallbacks.
+      // Token inválido/expirado: tenta o próximo candidato.
     }
   }
 
-  const authHeader = req.headers.authorization;
-  if (authHeader?.startsWith('Bearer ')) {
-    try {
-      const token = authHeader.slice(7);
-      const decoded: any = req.server.jwt.verify(token);
-      if (decoded?.tenantId) return decoded.tenantId;
-    } catch {
-      // Header inválido: ignora.
-    }
-  }
-
-  return undefined;
+  return null;
 }

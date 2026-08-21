@@ -177,6 +177,84 @@ describe("BookingService", () => {
       expect(mockedPrisma.booking.create).toHaveBeenCalledTimes(1);
     });
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // Janela de antecedência. O relógio está congelado em 2026-02-03 (ver
+    // beforeEach), então o último dia aceito é 2026-02-08 (+5).
+    // ─────────────────────────────────────────────────────────────────────────
+    describe("janela de MAX_ADVANCE_DAYS", () => {
+      /** Mocks do caminho feliz até o booking.create. */
+      function mockCaminhoFeliz() {
+        mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+        mockedPrisma.user.findFirst
+          .mockResolvedValueOnce(mockBarber as any)
+          .mockResolvedValueOnce(null as any);
+        mockedPrisma.user.create.mockResolvedValue({ id: "customer-id" } as any);
+        mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
+        mockedPrisma.booking.create.mockResolvedValue({
+          id: "booking-id",
+          client: {},
+          items: [],
+        } as any);
+      }
+
+      /** Só o necessário para chegar até a checagem da janela. */
+      function mockAteAChecagem() {
+        mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+        mockedPrisma.user.findFirst
+          .mockResolvedValueOnce(mockBarber as any)
+          .mockResolvedValueOnce(null as any);
+      }
+
+      it("aceita o último dia da janela (hoje + 5)", async () => {
+        mockCaminhoFeliz();
+
+        await expect(
+          bookingService.create(TENANT_ID, { ...validData, date: "2026-02-08" } as any),
+        ).resolves.toBeDefined();
+      });
+
+      it("recusa o dia seguinte ao limite (hoje + 6)", async () => {
+        mockAteAChecagem();
+
+        await expect(
+          bookingService.create(TENANT_ID, { ...validData, date: "2026-02-09" } as any),
+        ).rejects.toThrow(AppError);
+        expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
+      });
+
+      it("recusa data muito distante", async () => {
+        mockAteAChecagem();
+
+        await expect(
+          bookingService.create(TENANT_ID, { ...validData, date: "2027-06-15" } as any),
+        ).rejects.toThrow(/5 dias/);
+      });
+
+      it("o painel agenda além da janela quando dispensa o limite", async () => {
+        // A recepção marca pela data que está navegando na agenda; limitar isso
+        // quebraria o uso normal do dono da barbearia.
+        mockCaminhoFeliz();
+
+        await expect(
+          bookingService.create(
+            TENANT_ID,
+            { ...validData, date: "2026-03-20" } as any,
+            { enforceAdvanceLimit: false },
+          ),
+        ).resolves.toBeDefined();
+      });
+
+      it("sem opção explícita o limite VALE (fail-closed)", async () => {
+        // Se o padrão fosse "não aplicar", qualquer chamador novo perderia a
+        // proteção só por esquecer de passar a opção.
+        mockAteAChecagem();
+
+        await expect(
+          bookingService.create(TENANT_ID, { ...validData, date: "2026-03-20" } as any),
+        ).rejects.toThrow(AppError);
+      });
+    });
+
     // LAN-C2: a criação do booking (recheck de conflito + booking.create) deve rodar
     // dentro de prisma.$transaction para reduzir a janela de corrida (double-booking).
     // Não é possível reproduzir a corrida real em unit test; asseveramos que a

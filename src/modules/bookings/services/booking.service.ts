@@ -14,6 +14,7 @@ import {
 } from "../repositories/booking.repository";
 import {
   getBrazilianTimeParts,
+  getBrazilianYMD,
   parseBrazilianDateTime,
 } from "../../../shared/utils/timezone";
 import type { BusinessHours } from "../utils/availability-grid";
@@ -43,6 +44,14 @@ export function intervalsOverlap(
 
 // Impede agendamento no passado. Tolerância de 1 min absorve clock-skew.
 const PAST_GRACE_MS = 60 * 1000;
+/**
+ * Janela máxima de antecedência, em dias de calendário.
+ *
+ * Sem teto dava para agendar para qualquer data no futuro — o que enche a agenda
+ * de horários que ninguém vai honrar e, na página pública (sem login), é um
+ * jeito barato de bloquear a agenda de um barbeiro meses à frente.
+ */
+export const MAX_ADVANCE_DAYS = 5;
 const VALID_STATUSES: BookingStatus[] = [
   "PENDING_PAYMENT",
   "CONFIRMED",
@@ -202,7 +211,17 @@ export class BookingService {
     return firstName || null;
   }
 
-  async create(tenantId: string, data: z.infer<typeof createBookingSchema>) {
+  /**
+   * @param options.enforceAdvanceLimit Aplica a janela de MAX_ADVANCE_DAYS.
+   *   Padrão `true` (fail-closed): quem pode dispensar precisa dizer que pode.
+   *   O painel dispensa — lá a data do agendamento é a data que a recepção está
+   *   navegando na agenda, e limitar isso quebraria o uso normal do dono.
+   */
+  async create(
+    tenantId: string,
+    data: z.infer<typeof createBookingSchema>,
+    options: { enforceAdvanceLimit?: boolean } = {},
+  ) {
     // PERF: as buscas iniciais são independentes → Promise.all.
     // O cliente vem por UM dos dois caminhos: `clientId` (o painel escolheu alguém
     // já cadastrado) ou telefone (página pública — o telefone é a identidade).
@@ -252,6 +271,22 @@ export class BookingService {
         "Não é possível agendar em um horário no passado.",
         400,
       );
+    }
+
+    // Teto de antecedência (só na página pública; ver options). A comparação é
+    // por DATA no fuso da barbearia, não por instante: o cliente raciocina em
+    // dias de calendário, e comparar as strings AAAA-MM-DD evita a borda de
+    // "23h de hoje" contra "1h do sexto dia". O formato já vem do schema.
+    if (options.enforceAdvanceLimit ?? true) {
+      const maxDate = getBrazilianYMD(
+        new Date(Date.now() + MAX_ADVANCE_DAYS * 24 * 60 * 60 * 1000),
+      );
+      if (data.date > maxDate) {
+        throw new AppError(
+          `Agendamentos são permitidos com no máximo ${MAX_ADVANCE_DAYS} dias de antecedência.`,
+          400,
+        );
+      }
     }
 
     const startParts = getBrazilianTimeParts(startTime);
