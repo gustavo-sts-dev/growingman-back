@@ -246,7 +246,9 @@ export class PrismaBookingRepository implements IBookingRepository {
 
   async createClient(tenantId: string, name: string, phone: string): Promise<FoundClient> {
     const c = await prisma.user.create({
-      data: { tenant_id: tenantId, role: 'CLIENT', name, phone, lgpd_consent_at: new Date() },
+      // LGPD: sem `lgpd_consent_at` — ver user.repository.createClient. Agendar
+      // é execução de contrato (Art. 7º, V), não consentimento.
+      data: { tenant_id: tenantId, role: 'CLIENT', name, phone },
     });
     return { id: c.id, email: c.email, name: c.name };
   }

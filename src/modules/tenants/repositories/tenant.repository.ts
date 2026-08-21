@@ -99,7 +99,10 @@ export class PrismaTenantRepository implements ITenantRepository {
           email: params.adminEmail,
           phone: params.adminPhonePlaceholder,
           password_hash: params.adminPasswordHash,
-          lgpd_consent_at: new Date(),
+          // LGPD: o dono aceita os TERMOS ao contratar — isso é execução de
+          // contrato (Art. 7º, V), não consentimento do Art. 7º, I. Quando a
+          // tela de onboarding passar a registrar o aceite dos termos, ele vai
+          // para um campo próprio, não para cá.
         },
       });
 

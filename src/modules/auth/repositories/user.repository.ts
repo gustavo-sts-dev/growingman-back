@@ -38,7 +38,11 @@ export class PrismaUserRepository implements IUserRepository {
 
   async createClient(tenantId: string, name: string, phone: string): Promise<User> {
     return prisma.user.create({
-      data: { tenant_id: tenantId, role: 'CLIENT', name, phone, lgpd_consent_at: new Date() },
+      // LGPD: sem `lgpd_consent_at`. O cliente não foi perguntado nada aqui, e
+      // carimbar a data registraria um consentimento inexistente. A base legal
+      // do atendimento é execução de contrato (Art. 7º, V), que dispensa
+      // consentimento; o campo só é preenchido se ele aceitar contato promocional.
+      data: { tenant_id: tenantId, role: 'CLIENT', name, phone },
     });
   }
 }

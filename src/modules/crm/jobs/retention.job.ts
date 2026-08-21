@@ -82,9 +82,19 @@ export class RetentionJob {
 
   private async sendWhatsAppMessage(client: any, tenant: any) {
     const message = `Olá, ${client.name}! Faz 30 dias desde o seu último corte na ${tenant.name}. Que tal dar um trato no visual? Acesse: https://${tenant.slug || 'app'}.agende.app e use seus ${client.fidelity_points} pontos acumulados!`;
-    
-    console.log(`[Z-API STUB] Enviando para ${client.phone}: ${message}`);
-    // AQUI ENTRARIA O CÓDIGO DA Z-API
+
+    // LGPD: o log NÃO leva telefone nem nome. Log de aplicação vai para serviço
+    // de terceiro e costuma ficar retido muito além do necessário — virava dado
+    // pessoal espalhado num lugar que ninguém trata como base de dados.
+    // O id basta para investigar qualquer problema.
+    console.log(`[Z-API STUB] Mensagem de retenção preparada para o cliente ${client.id}.`);
+    void message;
+
+    // ATENÇÃO ANTES DE LIGAR ISTO (ver roadmap de LGPD, Fase 2):
+    // mensagem promocional exige base legal própria — consentimento (Art. 7º, I)
+    // — e um opt-out respeitado aqui dentro. Hoje não existe nem um nem outro,
+    // e este job não é agendado em lugar nenhum. Ligar sem isso cria passivo.
+    //
     // if (env.ZAPI_INSTANCE_ID && env.ZAPI_TOKEN && env.ZAPI_CLIENT_TOKEN) {
     //   await fetch(`https://api.z-api.io/instances/${env.ZAPI_INSTANCE_ID}/token/${env.ZAPI_TOKEN}/send-text`, { ... })
     // }

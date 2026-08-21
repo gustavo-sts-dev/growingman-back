@@ -165,7 +165,19 @@ model User {
   phone              String    @db.VarChar(20)
   email              String?   @db.VarChar(255)
   password_hash      String?   @db.VarChar(255)
-  lgpd_consent_at    DateTime  @db.Timestamptz()
+  /// Momento em que o titular CONSENTIU de fato, para as finalidades em que o
+  /// consentimento é a base legal (hoje: contato promocional). Nulo é o estado
+  /// normal e honesto de quem nunca foi perguntado.
+  ///
+  /// Era NOT NULL e recebia `new Date()` em toda criação de usuário, o que
+  /// registrava um consentimento que ninguém deu — pior que não ter o campo:
+  /// campo vazio é lacuna, campo preenchido é prova de algo que não aconteceu.
+  ///
+  /// O agendamento em si NÃO depende disto: a base ali é execução de contrato
+  /// (Art. 7º, V), que não é revogável isoladamente.
+  lgpd_consent_at    DateTime? @db.Timestamptz()
+  /// Preenchido quando o cadastro é anonimizado a pedido do titular (Art. 18,
+  /// VI), preservando o histórico financeiro que a lei fiscal obriga a guardar.
   lgpd_anonymized_at DateTime? @db.Timestamptz()
   fidelity_points    Int       @default(0)
   no_show_count      Int       @default(0)

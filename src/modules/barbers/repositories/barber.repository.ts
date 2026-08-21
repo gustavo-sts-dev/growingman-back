@@ -123,7 +123,9 @@ export class PrismaBarberRepository implements IBarberRepository {
         email: data.email,
         phone: data.phone,
         password_hash: data.passwordHash,
-        lgpd_consent_at: new Date(),
+        // LGPD: o barbeiro é cadastrado PELO DONO, não por ele mesmo — não há
+        // consentimento a registrar aqui. A base é execução de contrato de
+        // trabalho/prestação de serviço entre ele e a barbearia.
         barber_profile: {
           create: {
             tenant_id: data.tenantId,

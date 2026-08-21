@@ -256,6 +256,42 @@ describe("BookingService", () => {
       });
     });
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // LGPD: o cadastro nascido de um agendamento NÃO carimba consentimento.
+    //
+    // O campo recebia `new Date()` em toda criação de usuário, registrando um
+    // consentimento que ninguém deu — e campo preenchido é prova documental de
+    // algo que não aconteceu, o que é pior do que a lacuna.
+    //
+    // A base legal do atendimento é execução de contrato (Art. 7º, V): dispensa
+    // consentimento e, ao contrário dele, não é revogável isoladamente. Se fosse
+    // consentimento, revogar derrubaria o próprio agendamento que o cliente pediu.
+    // ─────────────────────────────────────────────────────────────────────────
+    it("não registra consentimento ao criar o cliente do agendamento", async () => {
+      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.user.findFirst
+        .mockResolvedValueOnce(mockBarber as any)
+        .mockResolvedValueOnce(null as any);
+      mockedPrisma.user.create.mockResolvedValue({ id: "customer-id" } as any);
+      mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
+      mockedPrisma.booking.create.mockResolvedValue({
+        id: "booking-id",
+        client: {},
+        items: [],
+      } as any);
+
+      await bookingService.create(TENANT_ID, validData as any);
+
+      const payload = (mockedPrisma.user.create as any).mock.calls[0][0];
+      expect(payload.data).not.toHaveProperty("lgpd_consent_at");
+      // Contraprova: o cadastro continua sendo criado, só sem o carimbo falso.
+      expect(payload.data).toMatchObject({
+        role: "CLIENT",
+        name: validData.customerName,
+        phone: validData.customerPhone,
+      });
+    });
+
     // LAN-C2: a criação do booking (recheck de conflito + booking.create) deve rodar
     // dentro de prisma.$transaction para reduzir a janela de corrida (double-booking).
     // Não é possível reproduzir a corrida real em unit test; asseveramos que a
