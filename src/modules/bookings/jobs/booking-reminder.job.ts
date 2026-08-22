@@ -48,8 +48,18 @@ interface ReminderPayload {
   tenantId: string;
 }
 
-/** Id determinístico: reagendar não duplica, e dá para cancelar sem buscar. */
-const jobIdFor = (bookingId: string) => `reminder:${bookingId}`;
+/**
+ * Id determinístico do job: reagendar não duplica, e dá para cancelar sem buscar.
+ *
+ * É o próprio id do agendamento, SEM prefixo. O BullMQ usa `:` como separador
+ * das chaves no Redis e recusa id customizado que o contenha — o prefixo
+ * `reminder:` que existia aqui fazia TODO enfileiramento falhar com
+ * "Custom Id cannot contain :". Prefixo também seria redundante: a chave final
+ * já nasce como `bull:booking-reminder:<id>`, com o nome da fila embutido.
+ *
+ * O id do agendamento é uuid, então serve sozinho como identificador único.
+ */
+export const jobIdFor = (bookingId: string) => bookingId;
 
 /**
  * Quanto falta até a hora de lembrar. `null` quando essa hora já passou.

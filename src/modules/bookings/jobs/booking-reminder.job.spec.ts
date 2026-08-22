@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { reminderDelayMs, REMINDER_MINUTES_BEFORE } from './booking-reminder.job';
+import {
+  reminderDelayMs,
+  REMINDER_MINUTES_BEFORE,
+  jobIdFor,
+} from './booking-reminder.job';
 
 const MIN = 60_000;
 const AGORA = new Date('2026-02-03T14:00:00.000-03:00').getTime();
@@ -41,5 +45,29 @@ describe('reminderDelayMs', () => {
     expect(reminderDelayMs(cincoDias, AGORA)).toBe(
       (5 * 24 * 60 - REMINDER_MINUTES_BEFORE) * MIN,
     );
+  });
+});
+
+/**
+ * REGRESSÃO: o id do job levava o prefixo "reminder:", e o BullMQ recusa id
+ * customizado que contenha dois-pontos — é o separador das chaves dele no
+ * Redis. Resultado: TODO enfileiramento falhava com "Custom Id cannot contain
+ * :", e o catch vazio de então engolia o erro. A fila ficou vazia sem uma única
+ * linha de log dizendo por quê.
+ */
+describe('jobIdFor', () => {
+  const BOOKING_ID = '250be64e-9eaf-418c-817a-7826ce163ff3';
+
+  it('não contém dois-pontos — o BullMQ recusa', () => {
+    expect(jobIdFor(BOOKING_ID)).not.toContain(':');
+  });
+
+  it('é determinístico: o mesmo agendamento gera sempre o mesmo id', () => {
+    // É disso que dependem a não-duplicação ao reagendar e a remoção no cancelamento.
+    expect(jobIdFor(BOOKING_ID)).toBe(jobIdFor(BOOKING_ID));
+  });
+
+  it('distingue agendamentos diferentes', () => {
+    expect(jobIdFor(BOOKING_ID)).not.toBe(jobIdFor('outro-id'));
   });
 });
