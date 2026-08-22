@@ -1,8 +1,7 @@
 import { SubscriptionStatus } from '@prisma/client';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { asaasService } from '../../payments/services/asaas.service';
-import { calculateSubscriptionPricing } from '../subscription-pricing';
-import { applyReferralDiscount } from '../referral-policy';
+import { buildSubscriptionQuote } from '../subscription-pricing';
 import { referralService } from './referral.service';
 import { env } from '../../../config/env';
 
@@ -46,29 +45,7 @@ export class SubscriptionService {
       referralService.activeDiscountPercents(tenantId),
     ]);
 
-    const bruto = calculateSubscriptionPricing(activeBarbers).total;
-    return applyReferralDiscount(bruto, descontos).total;
-  }
-
-  /** Mesma conta, aberta para exibição no painel. */
-  async priceBreakdownFor(tenantId: string) {
-    const [activeBarbers, descontos] = await Promise.all([
-      prismaBase.barberProfile.count({
-        where: { tenant_id: tenantId, is_active: true },
-      }),
-      referralService.activeDiscountPercents(tenantId),
-    ]);
-
-    const pricing = calculateSubscriptionPricing(activeBarbers);
-    const comDesconto = applyReferralDiscount(pricing.total, descontos);
-
-    return {
-      ...pricing,
-      subtotal: pricing.total,
-      discountPercent: comDesconto.discountPercent,
-      discountValue: comDesconto.discountValue,
-      total: comDesconto.total,
-    };
+    return buildSubscriptionQuote(activeBarbers, descontos).total;
   }
 
   /**

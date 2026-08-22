@@ -2,9 +2,8 @@ import { Prisma } from "@prisma/client";
 import { addDays, addMonths } from "date-fns";
 import { asaasService } from "../../payments/services/asaas.service";
 import { referralService } from "./referral.service";
-import { subscriptionService } from "./subscription.service";
 import { env } from "../../../config/env";
-import { calculateSubscriptionPricing } from "../subscription-pricing";
+import { buildSubscriptionQuote, calculateSubscriptionPricing } from "../subscription-pricing";
 import { AppError } from "../../../shared/errors/AppError";
 import { pickDefined } from "../../../shared/utils/pick-defined";
 import bcrypt from "bcryptjs";
@@ -314,7 +313,11 @@ export class TenantService {
    * evitar.
    */
   async getSubscriptionPricing(tenantId: string) {
-    return subscriptionService.priceBreakdownFor(tenantId);
+    const [activeBarbers, descontos] = await Promise.all([
+      this.repo.countActiveBarbers(tenantId),
+      referralService.activeDiscountPercents(tenantId),
+    ]);
+    return buildSubscriptionQuote(activeBarbers, descontos);
   }
 
   async updateMyTenant(tenantId: string, data: UpdateMyTenantInput) {

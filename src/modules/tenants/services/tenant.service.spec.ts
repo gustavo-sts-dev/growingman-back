@@ -10,6 +10,15 @@ import {
 import { Prisma } from '@prisma/client';
 
 // Asaas é chamado no onboarding; mockamos para não tocar rede.
+// O programa de indicação é outra unidade e fala com o banco direto; aqui
+// interessa só que o preço exibido considera os descontos vigentes.
+vi.mock('../services/referral.service', () => ({
+  referralService: {
+    activeDiscountPercents: vi.fn().mockResolvedValue([]),
+    registerReferral: vi.fn().mockResolvedValue('ref-1'),
+  },
+}));
+
 vi.mock('../../payments/services/asaas.service', () => ({
   asaasService: {
     createCustomer: vi.fn().mockResolvedValue({ id: 'cust-1' }),
