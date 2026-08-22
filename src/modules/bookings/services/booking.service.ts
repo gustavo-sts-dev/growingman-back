@@ -1,8 +1,11 @@
-import { BookingStatus } from "@prisma/client";
+import { BookingStatus, Prisma } from "@prisma/client";
 import { addMinutes } from "date-fns";
 import { z } from "zod";
 import { AppError } from "../../../shared/errors/AppError";
-import { createBookingSchema } from "../schemas/booking.schema";
+import {
+  createBookingSchema,
+  normalizeServiceIds,
+} from "../schemas/booking.schema";
 import {
   blockedSlotRepository,
   BlockedSlotRepository,
@@ -107,6 +110,27 @@ export class BookingService {
     const booking = await this.repo.findByIdFull(id, tenantId);
     if (!booking) throw new AppError("Booking not found", 404);
     return booking;
+  }
+
+  /**
+   * Duração TOTAL dos serviços escolhidos (min).
+   *
+   * A grade de horários precisa disto: um combo de corte + barba ocupa a soma,
+   * e oferecer um slot que só cabe o corte faria o cliente reservar em cima do
+   * próximo. Lista vazia (ou só a sentinela 'any' do painel) cai na duração
+   * padrão, que é o passo histórico da grade.
+   */
+  async getServicesDuration(
+    serviceIds: string[],
+    tenantId?: string,
+  ): Promise<number> {
+    const validos = serviceIds.filter((id) => UUID_RE.test(id));
+    if (validos.length === 0) return DEFAULT_SERVICE_DURATION_MIN;
+
+    const duracoes = await Promise.all(
+      validos.map((id) => this.getServiceDuration(id, tenantId)),
+    );
+    return duracoes.reduce((soma, d) => soma + d, 0);
   }
 
   // LAN-B5: duração de um serviço (min). Serviço inexistente ('any' do painel) → 30.
@@ -225,15 +249,22 @@ export class BookingService {
     // PERF: as buscas iniciais são independentes → Promise.all.
     // O cliente vem por UM dos dois caminhos: `clientId` (o painel escolheu alguém
     // já cadastrado) ou telefone (página pública — o telefone é a identidade).
-    const [service, barber, existingClient] = await Promise.all([
-      this.repo.findServiceById(data.serviceId, tenantId),
+    const serviceIds = normalizeServiceIds(data);
+
+    const [services, barber, existingClient] = await Promise.all([
+      this.repo.findServicesByIds(serviceIds, tenantId),
       this.repo.findBarberById(data.barberId, tenantId),
       data.clientId
         ? this.repo.findClientById(data.clientId, tenantId)
         : this.repo.findClientByPhone(data.customerPhone!, tenantId),
     ]);
 
-    if (!service) throw new AppError("Service not found", 404);
+    // Compara a CONTAGEM, não só "achou algum": pedir três serviços e receber
+    // dois significa que um não existe ou é de outra barbearia, e seguir assim
+    // cobraria a menos e reservaria menos tempo do que o cliente escolheu.
+    if (services.length !== serviceIds.length) {
+      throw new AppError("Service not found", 404);
+    }
     if (!barber) throw new AppError("Barber not found", 404);
 
     // Painel: o cliente escolhido na lista tem que existir de verdade neste tenant.
@@ -263,7 +294,11 @@ export class BookingService {
     // LAN-A3: data+hora no fuso da barbearia (-03:00). parseBrazilianDateTime monta
     // o instante correto. TODO: fuso por-tenant quando existir.
     const startTime = parseBrazilianDateTime(data.date, data.time);
-    const endTime = addMinutes(startTime, service.durationMinutes);
+    // Duração e preço passam a ser a SOMA dos serviços escolhidos. É isso que
+    // impede um combo de 90 min de ser encaixado num slot de 30 e atropelar o
+    // cliente seguinte.
+    const totalDuration = services.reduce((soma, s) => soma + s.durationMinutes, 0);
+    const endTime = addMinutes(startTime, totalDuration);
 
     // SEC: impede agendamento no passado (comparação fuso-agnóstica).
     if (startTime.getTime() < Date.now() - PAST_GRACE_MS) {
@@ -323,12 +358,17 @@ export class BookingService {
         clientId: client.id,
         startTime,
         endTime,
-        totalAmount: service.basePrice,
+        totalAmount: services.reduce(
+          (soma, s) => soma.add(s.basePrice),
+          new Prisma.Decimal(0),
+        ),
         notes: data.notes || null,
-        serviceId: service.id,
         barberProfileId: barber.barberProfileId,
-        priceCharged: service.basePrice,
         commissionRate: barber.defaultCommissionRate,
+        items: services.map((s) => ({
+          serviceId: s.id,
+          priceCharged: s.basePrice,
+        })),
       },
       async (tx) => {
         assertFree(

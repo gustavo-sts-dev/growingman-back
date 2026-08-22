@@ -4,6 +4,7 @@ import {
   createBookingSchema,
   bookingFilterSchema,
   availabilityQuerySchema,
+  normalizeServiceIds,
 } from './booking.schema';
 
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -181,5 +182,72 @@ describe('availabilityQuerySchema — consultada a cada clique no calendário', 
         }).success,
       ).toBe(false);
     }
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Vários serviços no mesmo agendamento (corte + barba, p.ex.), até o teto.
+// ─────────────────────────────────────────────────────────────────────────────
+describe('createBookingSchema — múltiplos serviços', () => {
+  const base = {
+    tenantId: TENANT,
+    customerName: 'Gustavo Silva',
+    customerPhone: '11987654321',
+    barberId: BARBEIRO,
+    date: '2026-09-01',
+    time: '10:00',
+  };
+  const OUTRO = '44444444-4444-4444-8444-444444444444';
+  const TERCEIRO = '55555555-5555-4555-8555-555555555555';
+
+  it('aceita até três serviços', () => {
+    expect(
+      createBookingSchema.safeParse({ ...base, serviceIds: [SERVICO, OUTRO, TERCEIRO] }).success,
+    ).toBe(true);
+  });
+
+  it('recusa o quarto', () => {
+    const quarto = '66666666-6666-4666-8666-666666666666';
+    expect(
+      createBookingSchema.safeParse({
+        ...base,
+        serviceIds: [SERVICO, OUTRO, TERCEIRO, quarto],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('exige ao menos um serviço', () => {
+    expect(createBookingSchema.safeParse(base).success).toBe(false);
+    expect(createBookingSchema.safeParse({ ...base, serviceIds: [] }).success).toBe(false);
+  });
+
+  it('continua aceitando o campo antigo `serviceId`', () => {
+    // Cliente com o bundle velho em cache ainda manda assim. Quebrar isso
+    // derrubaria agendamento de quem está com a aba aberta durante o deploy.
+    expect(createBookingSchema.safeParse({ ...base, serviceId: SERVICO }).success).toBe(true);
+  });
+});
+
+describe('normalizeServiceIds', () => {
+  const A = '11111111-1111-4111-8111-111111111111';
+  const B = '22222222-2222-4222-8222-222222222222';
+
+  it('unifica o campo novo e o legado numa forma só', () => {
+    expect(normalizeServiceIds({ serviceIds: [A, B] })).toEqual([A, B]);
+    expect(normalizeServiceIds({ serviceId: A })).toEqual([A]);
+  });
+
+  it('o campo novo tem prioridade sobre o legado', () => {
+    // Cliente em transição pode mandar os dois; vale o que ele escolheu de fato.
+    expect(normalizeServiceIds({ serviceId: A, serviceIds: [B] })).toEqual([B]);
+  });
+
+  it('remove duplicata em vez de cobrar duas vezes', () => {
+    // Clicar duas vezes no mesmo serviço é engano, não pedido de cobrança dupla.
+    expect(normalizeServiceIds({ serviceIds: [A, A, B] })).toEqual([A, B]);
+  });
+
+  it('sem serviço nenhum devolve lista vazia', () => {
+    expect(normalizeServiceIds({})).toEqual([]);
   });
 });

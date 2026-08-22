@@ -78,10 +78,10 @@ export interface CreateBookingParams {
   endTime: Date;
   totalAmount: Prisma.Decimal;
   notes: string | null;
-  serviceId: string;
   barberProfileId: string;
-  priceCharged: Prisma.Decimal;
   commissionRate: number;
+  /** Um item por serviço escolhido — o agendamento aceita até três. */
+  items: { serviceId: string; priceCharged: Prisma.Decimal }[];
 }
 
 /**
@@ -100,6 +100,8 @@ export interface IBookingRepository {
   findByIdBasic(id: string, tenantId: string): Promise<Booking | null>;
 
   findServiceById(serviceId: string, tenantId: string): Promise<FoundService | null>;
+  /** Serviços de um agendamento com mais de um item. Ordem NÃO é garantida. */
+  findServicesByIds(serviceIds: string[], tenantId: string): Promise<FoundService[]>;
   findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null>;
   findClientById(clientId: string, tenantId: string): Promise<FoundClient | null>;
   findClientByPhone(phone: string, tenantId: string): Promise<FoundClient | null>;
@@ -211,6 +213,21 @@ export class PrismaBookingRepository implements IBookingRepository {
       basePrice: s.base_price,
       durationMinutes: s.duration_minutes || 30,
     };
+  }
+
+  async findServicesByIds(serviceIds: string[], tenantId: string): Promise<FoundService[]> {
+    if (serviceIds.length === 0) return [];
+
+    const rows = await prisma.catalogItem.findMany({
+      where: { id: { in: serviceIds }, tenant_id: tenantId, type: 'SERVICE' },
+    });
+
+    return rows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      basePrice: s.base_price,
+      durationMinutes: s.duration_minutes || 30,
+    }));
   }
 
   async findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null> {
@@ -349,13 +366,17 @@ export class PrismaBookingRepository implements IBookingRepository {
           total_amount: params.totalAmount,
           notes: params.notes,
           items: {
-            create: {
+            //  com array: um BookingItem por serviço. A comissão é a
+            // mesma para todos (é do barbeiro, não do serviço), mas o preço vai
+            // por item — é assim que o checkout consegue ratear comissão
+            // corretamente quando há mais de um.
+            create: params.items.map((item) => ({
               tenant_id: params.tenantId,
-              catalog_item_id: params.serviceId,
+              catalog_item_id: item.serviceId,
               barber_profile_id: params.barberProfileId,
-              price_charged: params.priceCharged,
+              price_charged: item.priceCharged,
               commission_rate_applied: params.commissionRate,
-            },
+            })),
           },
         },
         include: BOOKING_FULL_INCLUDE,

@@ -13,6 +13,8 @@ vi.mock('../services/booking.service', async (importOriginal) => {
     bookingService: {
       getBarberProfileId: vi.fn(),
       getServiceDuration: vi.fn(),
+      // A grade agora soma a duração de TODOS os serviços escolhidos.
+      getServicesDuration: vi.fn(),
       getBusyIntervals: vi.fn(),
       getBusinessHoursByBarber: vi.fn(),
     },
@@ -74,7 +76,7 @@ describe('BookingController.getAvailability', () => {
     mockedTz.getBrazilianYMD.mockReturnValue('2000-01-01');
     mockedTz.getBrazilianTimeParts.mockReturnValue({ hours: 0, minutes: 0 });
     mockedService.getBarberProfileId.mockResolvedValue(BARBER_PROFILE_ID);
-    mockedService.getServiceDuration.mockResolvedValue(30);
+    mockedService.getServicesDuration.mockResolvedValue(30);
     mockedService.getBusyIntervals.mockResolvedValue([]);
     // null → o controller usa DEFAULT_BUSINESS_HOURS, que reproduz o FULL_GRID
     // (mesma grade histórica). Exercita também o caminho de fallback público.
@@ -124,7 +126,7 @@ describe('BookingController.getAvailability', () => {
   // mesmo o INÍCIO (13:30) não coincidindo com nenhum booking. Antes só o início era
   // comparado, então 13:30 aparecia como livre (double-booking).
   it('marks a slot unavailable when the service duration would overlap a later booking', async () => {
-    mockedService.getServiceDuration.mockResolvedValue(60); // serviço de 1h
+    mockedService.getServicesDuration.mockResolvedValue(60); // serviço de 1h
     const busy: BusyInterval[] = [
       { startMin: hhmmToMin('14:00'), endMin: hhmmToMin('14:30'), source: 'BOOKING', label: 'X' },
     ];
@@ -185,13 +187,15 @@ describe('BookingController.getAvailability', () => {
 
   it('uses default 30min duration when serviceId is "any" (dashboard)', async () => {
     // getServiceDuration devolve 30 quando o serviço não existe (ex.: 'any').
-    mockedService.getServiceDuration.mockResolvedValue(30);
+    mockedService.getServicesDuration.mockResolvedValue(30);
     const reply = makeReply();
     await controller.getAvailability(
       makeReq({ barberId: BARBER_USER_ID, date: DATE, serviceId: 'any' }),
       reply,
     );
-    expect(mockedService.getServiceDuration).toHaveBeenCalledWith('any', undefined);
+    // A sentinela do painel agora chega dentro de um array: a grade passou a
+    // somar a duração de todos os serviços escolhidos.
+    expect(mockedService.getServicesDuration).toHaveBeenCalledWith(['any'], undefined);
     expect(reply.payload.availableSlots).toEqual(FULL_GRID);
   });
 });

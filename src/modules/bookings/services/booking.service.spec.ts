@@ -16,6 +16,8 @@ vi.mock("../../../shared/plugins/prisma", () => {
   const prismaMock: any = {
     catalogItem: {
       findFirst: vi.fn(),
+      // findServicesByIds: o create passou a buscar N serviços de uma vez.
+      findMany: vi.fn(),
     },
     user: {
       findFirst: vi.fn(),
@@ -162,7 +164,7 @@ describe("BookingService", () => {
         items: [],
       };
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         // 1ª chamada: busca do barbeiro
         .mockResolvedValueOnce(mockBarber as any)
@@ -186,7 +188,7 @@ describe("BookingService", () => {
     describe("janela de MAX_ADVANCE_DAYS", () => {
       /** Mocks do caminho feliz até o booking.create. */
       function mockCaminhoFeliz() {
-        mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
         mockedPrisma.user.findFirst
           .mockResolvedValueOnce(mockBarber as any)
           .mockResolvedValueOnce(null as any);
@@ -201,7 +203,7 @@ describe("BookingService", () => {
 
       /** Só o necessário para chegar até a checagem da janela. */
       function mockAteAChecagem() {
-        mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
         mockedPrisma.user.findFirst
           .mockResolvedValueOnce(mockBarber as any)
           .mockResolvedValueOnce(null as any);
@@ -273,7 +275,7 @@ describe("BookingService", () => {
         .spyOn(reminderJob, "scheduleBookingReminder")
         .mockResolvedValue(undefined);
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -298,7 +300,7 @@ describe("BookingService", () => {
     });
 
     it("não registra consentimento ao criar o cliente do agendamento", async () => {
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -327,7 +329,7 @@ describe("BookingService", () => {
     // Não é possível reproduzir a corrida real em unit test; asseveramos que a
     // atomicidade está em uso e que o create ocorre DENTRO da transação.
     it("should run the conflict recheck and booking.create inside a $transaction (LAN-C2)", async () => {
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -369,7 +371,7 @@ describe("BookingService", () => {
         email: null,
       };
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(existingCustomer as any);
@@ -395,7 +397,7 @@ describe("BookingService", () => {
     });
 
     it("should throw AppError 404 when barber is not found", async () => {
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst.mockResolvedValueOnce(null as any);
 
       await expect(
@@ -406,7 +408,7 @@ describe("BookingService", () => {
     });
 
     it("should throw AppError 404 when barber has no barber_profile", async () => {
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst.mockResolvedValueOnce({
         ...mockBarber,
         barber_profile: null,
@@ -421,7 +423,7 @@ describe("BookingService", () => {
       // Booking existente 14:00–14:30 BR colide com o novo agendamento das 14:00.
       const conflicting = bookingItemAt("14:00", "14:30", "Other Client");
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       // findFirst é chamado para o barbeiro e depois para o cliente; o barbeiro
       // deve ser sempre resolvido, então usamos uma implementação por argumentos.
       mockedPrisma.user.findFirst.mockImplementation((args: any) => {
@@ -452,7 +454,7 @@ describe("BookingService", () => {
     it("should throw AppError 409 on partial overlap (existing 13:45-14:15 vs new 14:00)", async () => {
       const conflicting = bookingItemAt("13:45", "14:15", "Other Client");
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -482,7 +484,7 @@ describe("BookingService", () => {
     it("should create the booking when an existing booking does not overlap", async () => {
       const nonOverlapping = bookingItemAt("15:00", "15:30", "Other Client");
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -504,7 +506,7 @@ describe("BookingService", () => {
 
     // V1-S6-1: agendamento sobre um blocked slot deve retornar 409.
     it("should throw AppError 409 when the time slot is blocked", async () => {
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -558,7 +560,7 @@ describe("BookingService", () => {
         items: [],
       };
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -595,7 +597,7 @@ describe("BookingService", () => {
         email: null,
       };
 
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(null as any);
@@ -646,7 +648,7 @@ describe("BookingService", () => {
     };
 
     function primeSuccessfulCreate() {
-      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
       mockedPrisma.user.findFirst
         .mockResolvedValueOnce(mockBarber as any)
         .mockResolvedValueOnce(mockCustomerWithEmail as any);

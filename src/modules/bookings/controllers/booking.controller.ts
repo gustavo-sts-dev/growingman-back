@@ -162,8 +162,20 @@ export class BookingController {
     return reply.code(201).send(result);
   };
 
-  getAvailability = async (req: FastifyRequest<{ Querystring: { barberId: string; date: string; serviceId: string } }>, reply: FastifyReply) => {
-    const { barberId, date, serviceId } = req.query;
+  getAvailability = async (
+    req: FastifyRequest<{
+      Querystring: { barberId: string; date: string; serviceId?: string; serviceIds?: string[] };
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const { barberId, date, serviceId, serviceIds } = req.query;
+    // O schema já transformou `serviceIds` de "a,b,c" em array. `serviceId`
+    // segue aceito para o painel (sentinela 'any') e para bundle antigo.
+    const servicosDaConsulta = serviceIds?.length
+      ? serviceIds
+      : serviceId
+        ? [serviceId]
+        : [];
     const tenantId = req.user?.tenantId; // rota pública: normalmente undefined.
 
     // LAN-A3: âncora ao meio-dia BR do dia pedido (evita virada de data em UTC).
@@ -189,7 +201,10 @@ export class BookingController {
     // LAN-B5 (bug corrigido): a DURAÇÃO do serviço importa. Um slot só está disponível
     // se [slot, slot+duração) não sobrepõe NENHUM booking/bloqueio — antes comparava só
     // o início do slot. serviceId pode ser 'any' (painel) → duração padrão 30min.
-    const durationMin = await bookingService.getServiceDuration(serviceId, tenantId);
+    const durationMin = await bookingService.getServicesDuration(
+      servicosDaConsulta,
+      tenantId,
+    );
 
     // Fonte ÚNICA de "ocupado" (bookings + bloqueios), a mesma usada no create.
     const busy = await bookingService.getBusyIntervals(barberProfileId, dayAnchor);

@@ -1,5 +1,30 @@
 import { z } from 'zod';
 
+/** Mesmo formato de uuid usado no restante do módulo. */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Teto de serviços num mesmo agendamento (corte + barba + sobrancelha, p.ex.).
+ *
+ * Existe por dois motivos, não por estética: cada serviço soma na duração, e um
+ * agendamento longo demais engole a agenda do barbeiro; e o tempo total precisa
+ * caber no expediente, senão o cliente escolhe algo que nunca terá horário.
+ */
+export const MAX_SERVICES_PER_BOOKING = 3;
+
+/**
+ * Unifica `serviceId` (legado, um só) e `serviceIds` (atual, até três) num
+ * array. Duplicatas são removidas: pedir o mesmo corte duas vezes é engano de
+ * clique, e cobrar em dobro por isso seria pior que ignorar.
+ */
+export function normalizeServiceIds(input: {
+  serviceId?: string;
+  serviceIds?: string[];
+}): string[] {
+  const brutos = input.serviceIds?.length ? input.serviceIds : input.serviceId ? [input.serviceId] : [];
+  return [...new Set(brutos)];
+}
+
 /**
  * Duas formas de identificar o cliente:
  *  - `clientId` — o painel escolhe alguém JÁ CADASTRADO na lista.
@@ -26,7 +51,16 @@ export const createBookingSchema = z
     customerName: z.string().min(3).max(255).optional(),
     customerPhone: z.string().min(10).max(20).optional(),
     barberId: z.string().uuid(),
-    serviceId: z.string().uuid(),
+    // Um agendamento pode combinar até MAX_SERVICES_PER_BOOKING serviços (corte
+    // + barba, por exemplo). `serviceId` continua aceito porque clientes com o
+    // bundle antigo em cache ainda o enviam; `normalizeServiceIds` unifica os
+    // dois num array só, e daí para baixo existe uma forma só.
+    serviceId: z.string().uuid().optional(),
+    serviceIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .max(MAX_SERVICES_PER_BOOKING, `Escolha no máximo ${MAX_SERVICES_PER_BOOKING} serviços.`)
+      .optional(),
     // parseBrazilianDateTime monta `${date}T${time}:00.000-03:00`. Data fora do
     // formato virava `Invalid Date`, passava batido pela checagem de passado
     // (NaN em comparação é sempre false) e só estourava no Prisma.
@@ -35,6 +69,15 @@ export const createBookingSchema = z
     notes: z.string().max(500).optional(),
   })
   .superRefine((data, ctx) => {
+    // Pelo menos um serviço, venha ele do campo novo ou do legado.
+    if (normalizeServiceIds(data).length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Escolha ao menos um serviço.',
+        path: ['serviceIds'],
+      });
+    }
+
     if (data.clientId) return;
 
     if (!data.customerName || !data.customerPhone) {
@@ -102,5 +145,26 @@ export const availabilityQuerySchema = z.object({
   // desconhecido (getServiceDuration cai na duração padrão de 30min).
   // Exigir uuid aqui derruba a consulta do painel, o front cai no catch e pinta
   // TODOS os horários como indisponíveis.
-  serviceId: z.union([z.literal('any'), z.string().uuid()]),
+  serviceId: z.union([z.literal('any'), z.string().uuid()]).optional(),
+  /**
+   * Vários serviços no mesmo agendamento: a grade tem que considerar a SOMA das
+   * durações, senão oferece um horário que só cabe o primeiro deles.
+   *
+   * Chega como lista separada por vírgula porque é query string — array em URL
+   * varia de formato entre clientes, e a vírgula é inequívoca aqui (uuid não
+   * contém vírgula).
+   */
+  serviceIds: z
+    .string()
+    .transform((v) => v.split(',').map((s) => s.trim()).filter(Boolean))
+    .refine(
+      (ids) => ids.length <= MAX_SERVICES_PER_BOOKING,
+      `No máximo ${MAX_SERVICES_PER_BOOKING} serviços.`,
+    )
+    .refine(
+      (ids) => ids.every((id) => id === 'any' || UUID_RE.test(id)),
+      'Serviço inválido.',
+    )
+    .optional(),
 });
+
