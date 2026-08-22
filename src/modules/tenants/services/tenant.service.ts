@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
-import { addMonths } from "date-fns";
+import { addDays, addMonths } from "date-fns";
 import { asaasService } from "../../payments/services/asaas.service";
+import { referralService } from "./referral.service";
+import { subscriptionService } from "./subscription.service";
 import { env } from "../../../config/env";
 import { calculateSubscriptionPricing } from "../subscription-pricing";
 import { AppError } from "../../../shared/errors/AppError";
@@ -70,6 +72,24 @@ const BCRYPT_SALT_ROUNDS = 10;
 const LAUNCH_FREE_TENANTS = 5;
 const LAUNCH_FREE_MONTHS = 3;
 
+/** Prazo do primeiro vencimento de quem entra pagando. */
+const FIRST_DUE_DAYS = 3;
+
+/**
+ * Data no formato AAAA-MM-DD no fuso de Brasília.
+ *
+ * `toISOString()` devolve UTC: depois das 21h no Brasil o vencimento exibido
+ * saltaria um dia à frente do que foi combinado com o Asaas.
+ */
+function toYmd(date: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
 /**
  * Regra de negócio de TENANTS. SRP: onboarding (checagem de slug, criação da
  * subconta/PIX no Asaas, hash da senha) e update seguro do próprio tenant
@@ -100,8 +120,25 @@ export class TenantService {
     //
     // Fora de produção `BILLING_ENABLED` vem desligada, então o onboarding local
     // não depende do Asaas: a conta é criada sem cobrança e `payment` volta null.
+    //
+    // A ASSINATURA é criada também para quem ganhou a cortesia — só que com o
+    // primeiro vencimento no FIM do trial. O Asaas segura a cobrança até lá
+    // sozinho, e no dia ela entra pela mesma esteira de webhook das demais.
+    //
+    // A alternativa era não criar nada agora e ter uma rotina que, três meses
+    // depois, saísse caçando trials vencidos para abrir assinatura. Isso exigiria
+    // reter o CPF do dono para usá-lo no futuro e criaria um caminho que roda uma
+    // única vez por barbearia, meses após o cadastro — ou seja, o tipo de código
+    // que só se descobre quebrado quando a cobrança não sai.
     const billingRequired = env.BILLING_ENABLED && trialEndsAt === null;
-    const payment = billingRequired ? await this.generateSubscriptionInvoice(data) : null;
+    const payment = env.BILLING_ENABLED
+      ? await this.generateSubscriptionInvoice(data, {
+          // Sem cortesia, o primeiro vencimento é em 3 dias.
+          firstDueDate: trialEndsAt ?? addDays(new Date(), FIRST_DUE_DAYS),
+          // Só quem paga agora precisa do PIX na tela.
+          withPixNow: billingRequired,
+        })
+      : null;
 
     const passwordHash = await bcrypt.hash(
       data.adminPassword,
@@ -127,6 +164,24 @@ export class TenantService {
       throw error;
     }
 
+    // Vínculo da indicação, se veio código. AINDA não gera desconto: o direito
+    // nasce quando esta barbearia pagar a primeira mensalidade. Premiar no
+    // cadastro tornaria o programa autofinanciado por contas fantasma.
+    //
+    // Código inválido não derruba o cadastro — a barbearia foi criada e cobrada;
+    // recusar tudo por causa de um código digitado errado seria desproporcional.
+    if (data.referralCode) {
+      const vinculo = await referralService
+        .registerReferral(data.referralCode, created.tenantId)
+        .catch(() => null);
+
+      if (!vinculo) {
+        console.warn('[Onboarding] Código de indicação não aplicado:', {
+          tenantId: created.tenantId,
+        });
+      }
+    }
+
     // Gravação fora da transação de criação: os ids só existem depois que o Asaas
     // responde, e a transação nasceu antes disso. Se este update falhar, a
     // barbearia fica com a assinatura ativa no gateway mas sem vínculo local —
@@ -136,7 +191,9 @@ export class TenantService {
         await this.repo.update(created.tenantId, {
           asaas_customer_id: payment.customerId,
           asaas_subscription_id: payment.subscriptionId,
-          subscription_status: 'ACTIVE',
+          // Quem está na cortesia não é ACTIVE: ainda não pagou nada. Vira ACTIVE
+          // quando a primeira cobrança for quitada, pelo webhook.
+          subscription_status: trialEndsAt ? 'TRIAL' : 'ACTIVE',
         });
       } catch (error) {
         console.error(
@@ -168,7 +225,10 @@ export class TenantService {
    * Agora cria uma assinatura mensal — o Asaas passa a emitir as cobranças
    * sozinho e nos avisa por webhook quando vencem ou são pagas.
    */
-  private async generateSubscriptionInvoice(data: OnboardingInput) {
+  private async generateSubscriptionInvoice(
+    data: OnboardingInput,
+    opts: { firstDueDate: Date; withPixNow: boolean },
+  ) {
     const customer = await asaasService.createCustomer(
       data.adminName,
       "",
@@ -176,20 +236,30 @@ export class TenantService {
       data.adminCpfCnpj,
     );
 
-    const dueDate = new Date();
-    dueDate.setDate(dueDate.getDate() + 3);
-
     // Barbearia recém-criada ainda não tem profissional: a primeira cobrança é
     // a base. O adicional entra via `subscriptionService.syncValue` à medida que
-    // profissionais são cadastrados.
+    // profissionais são cadastrados — inclusive durante a cortesia, de modo que
+    // no fim do trial a cobrança já sai pelo tamanho real da barbearia.
     const pricing = calculateSubscriptionPricing(0);
 
     const subscription = await asaasService.createSubscription({
       customerId: customer.id,
       value: pricing.total,
-      nextDueDate: dueDate,
+      nextDueDate: opts.firstDueDate,
       description: `Assinatura Growingman Premium - ${data.tenantName}`,
     });
+
+    const base = {
+      customerId: customer.id,
+      subscriptionId: subscription.id,
+      dueDate: toYmd(opts.firstDueDate),
+      value: pricing.total,
+    };
+
+    // Na cortesia não há nada a pagar hoje: buscar QR de uma cobrança que vence
+    // daqui a três meses só adicionaria duas chamadas de rede e um jeito a mais
+    // de o cadastro falhar.
+    if (!opts.withPixNow) return base;
 
     try {
       // Criar a assinatura já emite a primeira cobrança, mas a resposta não traz
@@ -202,12 +272,9 @@ export class TenantService {
       const qrCode = await asaasService.getPixQrCode(firstCharge.id);
 
       return {
-        customerId: customer.id,
-        subscriptionId: subscription.id,
+        ...base,
         paymentId: firstCharge.id,
         invoiceUrl: firstCharge.invoiceUrl,
-        dueDate: dueDate.toISOString().split("T")[0],
-        value: pricing.total,
         qrCodeBase64: qrCode.encodedImage,
         qrCodePayload: qrCode.payload,
       };
@@ -237,9 +304,17 @@ export class TenantService {
    * intermediário de um preço gravado que envelheceu depois de alguém ativar ou
    * desativar um profissional.
    */
+  /**
+   * Mensalidade exibida no painel.
+   *
+   * Delega para o mesmo cálculo que alimenta a cobrança no Asaas. Antes isto
+   * chamava `calculateSubscriptionPricing` direto e, com a chegada dos descontos
+   * de indicação, passaria a mostrar o valor CHEIO para quem paga com desconto —
+   * a divergência entre a tela e a fatura que o módulo de preço existe para
+   * evitar.
+   */
   async getSubscriptionPricing(tenantId: string) {
-    const activeBarbers = await this.repo.countActiveBarbers(tenantId);
-    return calculateSubscriptionPricing(activeBarbers);
+    return subscriptionService.priceBreakdownFor(tenantId);
   }
 
   async updateMyTenant(tenantId: string, data: UpdateMyTenantInput) {

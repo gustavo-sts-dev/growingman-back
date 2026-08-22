@@ -1,5 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { tenantService } from '../services/tenant.service';
+import { referralService } from '../services/referral.service';
 import { requireTenantId } from '../../../shared/utils/require-tenant';
 import { onboardingSchema, updateMyTenantSchema } from '../schemas/tenant.schema';
 
@@ -41,6 +42,17 @@ export class TenantController {
     const tenantId = requireTenantId(req);
     const pricing = await tenantService.getSubscriptionPricing(tenantId);
     return reply.send(pricing);
+  };
+
+  /**
+   * Programa de indicação do dono: código, descontos e quem ele já trouxe.
+   *
+   * O tenant sai do token (`requireTenantId`), nunca do body ou da query — senão
+   * qualquer dono leria o código e a carteira de indicações de outra barbearia.
+   */
+  getMyReferrals = async (req: FastifyRequest, reply: FastifyReply) => {
+    const tenantId = requireTenantId(req);
+    return reply.send(await referralService.summaryFor(tenantId));
   };
 
   updateMyTenant = async (req: FastifyRequest, reply: FastifyReply) => {

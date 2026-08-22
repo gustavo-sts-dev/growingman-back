@@ -136,6 +136,21 @@ export const onboardingSchema = z.object({
     .min(3)
     .max(63)
     .regex(/^[a-z0-9-]+$/, 'O slug deve conter apenas letras minúsculas, números e hifens'),
+  /**
+   * Código de indicação de outra barbearia. Opcional.
+   *
+   * Normalizado para maiúscula porque o código é gerado e comparado em caixa
+   * alta — quem digitar em minúscula perderia o desconto de quem o indicou.
+   * Vazio vira `undefined`: o campo do formulário manda "" quando não preenchido,
+   * e "" não é um código inválido, é ausência de código.
+   */
+  referralCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .max(16)
+    .optional()
+    .transform((v) => (v ? v : undefined)),
 });
 
 /** Params de `GET /tenants/:slug` — mesma regra do slug criado no onboarding. */

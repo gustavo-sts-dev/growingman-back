@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { SubscriptionService, GRACE_DAYS } from './subscription.service';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { asaasService } from '../../payments/services/asaas.service';
+import { referralService } from './referral.service';
 
 vi.mock('../../../shared/plugins/prisma', () => ({
   prismaBase: {
@@ -12,6 +13,16 @@ vi.mock('../../../shared/plugins/prisma', () => ({
       updateMany: vi.fn(),
     },
     barberProfile: { count: vi.fn() },
+    referral: { findUnique: vi.fn() },
+  },
+}));
+
+// O programa de indicação é outra unidade: aqui interessa APENAS que o desconto
+// dele entra no preço e que o pagamento dispara a confirmação.
+vi.mock('./referral.service', () => ({
+  referralService: {
+    activeDiscountPercents: vi.fn().mockResolvedValue([]),
+    confirmReferral: vi.fn(),
   },
 }));
 
@@ -29,6 +40,7 @@ vi.mock('../../../config/env', () => ({
 
 const prisma = vi.mocked(prismaBase, true);
 const asaas = vi.mocked(asaasService, true);
+const referral = vi.mocked(referralService, true);
 
 const TENANT_ID = 'tenant-1';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -39,6 +51,8 @@ describe('SubscriptionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     service = new SubscriptionService();
+    referral.activeDiscountPercents.mockResolvedValue([]);
+    (prisma.referral.findUnique as any).mockResolvedValue(null);
     delete process.env.__BILLING;
   });
 
@@ -130,6 +144,72 @@ describe('SubscriptionService', () => {
       await service.syncValue(TENANT_ID);
 
       expect(asaas.updateSubscriptionValue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('desconto de indicação no preço', () => {
+    it('abate os descontos ativos do valor enviado ao Asaas', async () => {
+      prisma.tenant.findUnique.mockResolvedValue({ asaas_subscription_id: 'sub_1' } as any);
+      prisma.barberProfile.count.mockResolvedValue(6 as any);
+      referral.activeDiscountPercents.mockResolvedValue([10, 10]);
+
+      await service.syncValue(TENANT_ID);
+
+      // 110 + 15 x 6 = 200; menos 20% = 160.
+      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith('sub_1', 160);
+    });
+
+    it('cinco indicações levam a mensalidade à metade', async () => {
+      prisma.tenant.findUnique.mockResolvedValue({ asaas_subscription_id: 'sub_1' } as any);
+      prisma.barberProfile.count.mockResolvedValue(6 as any);
+      referral.activeDiscountPercents.mockResolvedValue([10, 10, 10, 10, 10]);
+
+      await service.syncValue(TENANT_ID);
+
+      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith('sub_1', 100);
+    });
+  });
+
+  describe('markPaid → indicação', () => {
+    it('primeiro pagamento do indicado dá o desconto a quem indicou', async () => {
+      prisma.tenant.findUnique
+        .mockResolvedValueOnce({ subscription_status: 'ACTIVE' } as any) // markPaid
+        .mockResolvedValue({ asaas_subscription_id: 'sub_indicador' } as any); // syncValue
+      (prisma.referral.findUnique as any).mockResolvedValue({
+        referrer_tenant_id: 'quem-indicou',
+        confirmed_at: null,
+      });
+      prisma.barberProfile.count.mockResolvedValue(0 as any);
+
+      await service.markPaid(TENANT_ID);
+
+      expect(referral.confirmReferral).toHaveBeenCalledWith(TENANT_ID);
+      // O indicador passa a pagar menos já na próxima cobrança.
+      expect(asaas.updateSubscriptionValue).toHaveBeenCalled();
+    });
+
+    it('pagamentos seguintes NÃO geram desconto novo', async () => {
+      // O webhook repete todo mês; sem esta guarda, quem indicou uma barbearia
+      // acumularia um desconto por mês até zerar a própria mensalidade.
+      prisma.tenant.findUnique.mockResolvedValue({ subscription_status: 'ACTIVE' } as any);
+      (prisma.referral.findUnique as any).mockResolvedValue({
+        referrer_tenant_id: 'quem-indicou',
+        confirmed_at: new Date('2026-01-01'),
+      });
+
+      await service.markPaid(TENANT_ID);
+
+      expect(referral.confirmReferral).not.toHaveBeenCalled();
+    });
+
+    it('falha na indicação NÃO derruba a confirmação do pagamento', async () => {
+      // O webhook devolveria 500 e o Asaas reprocessaria um pagamento correto.
+      prisma.tenant.findUnique.mockResolvedValue({ subscription_status: 'ACTIVE' } as any);
+      (prisma.referral.findUnique as any).mockRejectedValue(new Error('banco fora'));
+
+      await expect(service.markPaid(TENANT_ID)).resolves.toBeUndefined();
+      // O pagamento em si foi gravado antes de tudo isso.
+      expect(prisma.tenant.update).toHaveBeenCalled();
     });
   });
 

@@ -17,6 +17,13 @@ export async function tenantRoutes(app: FastifyInstance) {
   app.get('/my', { onRequest: [app.authenticate] }, tenantController.getMyTenant);
   // Mensalidade da barbearia: base + adicional por profissional ativo.
   app.get('/my/subscription', { onRequest: [app.authenticate] }, tenantController.getMySubscription);
+  // Programa de indicação. Restrito ao DONO: o código é o que credita o desconto,
+  // e um barbeiro funcionário não tem por que ver a carteira de indicações.
+  app.get(
+    '/my/referrals',
+    { onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])] },
+    tenantController.getMyReferrals,
+  );
   app.patch('/my', { onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])] }, tenantController.updateMyTenant);
 
   // O slug vem da URL pública, então é entrada não confiável como qualquer

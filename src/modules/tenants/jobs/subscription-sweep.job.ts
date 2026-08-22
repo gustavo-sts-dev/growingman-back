@@ -1,4 +1,5 @@
 import { subscriptionService } from '../services/subscription.service';
+import { referralService } from '../services/referral.service';
 
 /**
  * Varredura que suspende barbearias cuja carência acabou.
@@ -24,6 +25,7 @@ const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
 type SweepLogger = {
   info: (obj: unknown, msg?: string) => void;
+  warn: (obj: unknown, msg?: string) => void;
   error: (obj: unknown, msg?: string) => void;
 };
 
@@ -36,6 +38,24 @@ async function sweep(log: SweepLogger) {
       log.info(
         { count: suspensos.length, tenantIds: suspensos },
         'Barbearias suspensas por inadimplência.',
+      );
+    }
+
+    // Descontos de indicação que venceram, e a fila que entra no lugar deles.
+    //
+    // Mesma justificativa da suspensão: o fim dos 3 meses é tempo passando, não
+    // evento de ninguém. Sem esta passagem, um desconto expirado continuaria
+    // valendo para sempre e a fila jamais andaria.
+    const reajustados = await referralService.sweepDiscounts();
+    for (const tenantId of reajustados) {
+      // A mensalidade mudou: precisa chegar ao Asaas, senão a barbearia segue
+      // sendo cobrada pelo valor com desconto que já expirou.
+      await subscriptionService.syncValue(tenantId, log);
+    }
+    if (reajustados.length > 0) {
+      log.info(
+        { count: reajustados.length, tenantIds: reajustados },
+        'Descontos de indicação reavaliados.',
       );
     }
   } catch (error) {

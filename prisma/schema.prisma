@@ -140,6 +140,13 @@ model Tenant {
   subscription_status       SubscriptionStatus @default(TRIAL)
   /** Quando a primeira cobrança venceu sem pagamento. Base da carência. */
   overdue_since             DateTime? @db.Timestamptz()
+
+  // ── Programa de indicação ───────────────────────────────────────────────────
+  /// Código que o dono compartilha para indicar outras barbearias.
+  /// Gerado sob demanda (na primeira vez que a tela é aberta), não no cadastro:
+  /// a maioria nunca vai indicar ninguém, e código não usado é só superfície de
+  /// colisão. Nulo significa "ainda não pediu", não "não pode indicar".
+  referral_code             String?  @unique @db.VarChar(16)
   stripe_account_id         String?  @db.VarChar(255)
   // Credenciais Mercado Pago do DONO da barbearia (pagamento do cliente/corte).
   // Nullable: nem todo tenant terá pagamento online (PIX) ativo.
@@ -184,6 +191,10 @@ model Tenant {
   blocked_slots   BlockedSlot[]
   cashRegisters   CashRegister[]
   transactions    Transaction[]
+
+  referrals_made      Referral[] @relation("ReferrerTenant")
+  referral_received   Referral?  @relation("ReferredTenant")
+  referral_discounts  ReferralDiscount[]
 
   @@index([slug])
   @@index([custom_domain])
@@ -424,4 +435,75 @@ model BlockedSlot {
   barber_profile BarberProfile @relation(fields: [barber_profile_id], references: [id], onDelete: Cascade)
 
   @@index([barber_profile_id, date])
+}
+
+/**
+ * Indicação de uma barbearia por outra.
+ *
+ * `referred_tenant_id` é ÚNICO: cada barbearia só pode ser indicada uma vez, por
+ * uma pessoa só. Sem isso, dois donos poderiam reivindicar o mesmo cadastro e a
+ * plataforma pagaria dois descontos pela mesma barbearia nova.
+ */
+model Referral {
+  id                 String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  /// Quem indicou — é quem ganha o desconto.
+  referrer_tenant_id String   @db.Uuid
+  /// Quem foi indicado.
+  referred_tenant_id String   @unique @db.Uuid
+  /**
+   * Quando a indicação virou direito a desconto.
+   *
+   * Não é o cadastro: é o primeiro pagamento confirmado do indicado. Premiar no
+   * cadastro tornaria o programa autofinanciado por contas falsas — bastaria
+   * abrir barbearias fantasma para zerar a própria mensalidade.
+   */
+  confirmed_at       DateTime? @db.Timestamptz()
+  created_at         DateTime  @default(now()) @db.Timestamptz()
+
+  referrer Tenant            @relation("ReferrerTenant", fields: [referrer_tenant_id], references: [id], onDelete: Cascade)
+  referred Tenant            @relation("ReferredTenant", fields: [referred_tenant_id], references: [id], onDelete: Cascade)
+  discount ReferralDiscount?
+
+  @@index([referrer_tenant_id])
+}
+
+enum ReferralDiscountStatus {
+  /** Conquistado, mas fora das 5 vagas simultâneas. Ainda NÃO conta prazo. */
+  PENDING
+  /** Valendo agora. É a partir daqui que os 3 meses correm. */
+  ACTIVE
+  /** Os 3 meses acabaram. Libera vaga para o próximo da fila. */
+  EXPIRED
+}
+
+/**
+ * Um desconto de 10% conquistado por indicação.
+ *
+ * Só 5 podem estar ACTIVE ao mesmo tempo (teto de 50%); os demais esperam em
+ * PENDING e são promovidos conforme os antigos expiram.
+ *
+ * O prazo de 3 meses conta a partir da ATIVAÇÃO, não da conquista — por isso
+ * `expires_at` é nulo enquanto o desconto está na fila. Fosse o contrário, quem
+ * indicasse seis barbearias no mesmo mês veria o sexto desconto expirar sem
+ * nunca ter valido um dia.
+ */
+model ReferralDiscount {
+  id           String                 @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  /// Quem recebe o desconto (o indicador).
+  tenant_id    String                 @db.Uuid
+  referral_id  String                 @unique @db.Uuid
+  status       ReferralDiscountStatus @default(PENDING)
+  /// Percentual deste desconto. Gravado (e não constante) para que uma mudança
+  /// futura na política não reescreva o que já foi prometido a quem indicou.
+  percent      Int                    @default(10)
+  activated_at DateTime?              @db.Timestamptz()
+  expires_at   DateTime?              @db.Timestamptz()
+  created_at   DateTime               @default(now()) @db.Timestamptz()
+
+  tenant   Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  referral Referral @relation(fields: [referral_id], references: [id], onDelete: Cascade)
+
+  /// A varredura procura exatamente por isto: ativos cujo prazo acabou.
+  @@index([status, expires_at])
+  @@index([tenant_id, status])
 }

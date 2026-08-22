@@ -114,10 +114,7 @@ describe('TenantService (repositório em memória)', () => {
       const result = await service.onboardSaaS(onboardInput);
 
       expect(result.billingRequired).toBe(false);
-      expect(result.payment).toBeNull();
       expect(result.trialMonths).toBe(3);
-      // Não pode gerar cobrança para quem está em cortesia.
-      expect(asaasService.createSubscription).not.toHaveBeenCalled();
 
       // A data gravada é ~3 meses à frente (tolerância de 1 dia).
       const gravado = repo.created?.trialEndsAt as Date;
@@ -125,6 +122,19 @@ describe('TenantService (repositório em memória)', () => {
       esperado.setMonth(esperado.getMonth() + 3);
       expect(Math.abs(gravado.getTime() - esperado.getTime())).toBeLessThan(24 * 60 * 60 * 1000);
       expect(result.trialEndsAt).toBe(gravado.toISOString());
+
+      // A assinatura É criada na cortesia — com o primeiro vencimento no FIM do
+      // trial. É o que faz a cobrança começar sozinha depois dos 3 meses, sem
+      // depender de uma rotina que precisaria guardar o CPF do dono e rodar uma
+      // única vez, meses após o cadastro.
+      expect(asaasService.createSubscription).toHaveBeenCalledWith(
+        expect.objectContaining({ nextDueDate: gravado }),
+      );
+
+      // Mas nada a pagar hoje: sem PIX na tela de cadastro.
+      expect(result.payment).not.toBeNull();
+      expect(result.payment).not.toHaveProperty('qrCodePayload');
+      expect(asaasService.getPixQrCode).not.toHaveBeenCalled();
     },
   );
 
@@ -140,6 +150,8 @@ describe('TenantService (repositório em memória)', () => {
     expect(result.trialMonths).toBeNull();
     expect(repo.created?.trialEndsAt).toBeNull();
     expect(asaasService.createSubscription).toHaveBeenCalled();
+    // Quem entra pagando recebe o PIX na hora.
+    expect(result.payment).toHaveProperty('qrCodePayload');
   });
 
   it('onboardSaaS dispensa a cobrança quando BILLING_ENABLED está desligada', async () => {

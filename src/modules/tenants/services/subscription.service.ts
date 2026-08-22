@@ -2,6 +2,8 @@ import { SubscriptionStatus } from '@prisma/client';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { asaasService } from '../../payments/services/asaas.service';
 import { calculateSubscriptionPricing } from '../subscription-pricing';
+import { applyReferralDiscount } from '../referral-policy';
+import { referralService } from './referral.service';
 import { env } from '../../../config/env';
 
 /**
@@ -29,16 +31,44 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export class SubscriptionService {
   /**
-   * Preço que a barbearia deve pagar HOJE, conforme os profissionais ativos.
+   * Preço que a barbearia deve pagar HOJE.
    *
-   * Ponto de extensão do programa de indicação: o desconto entra aqui, para que
-   * exista um único lugar que responde "quanto esta barbearia paga".
+   * Único lugar do sistema que responde "quanto esta barbearia paga": profissionais
+   * ativos definem o bruto, descontos de indicação abatem em cima. Tudo que cobra
+   * ou exibe mensalidade passa por aqui — duas fórmulas seria como o valor da
+   * tela e o valor da fatura divergem.
    */
   async currentPriceFor(tenantId: string): Promise<number> {
-    const activeBarbers = await prismaBase.barberProfile.count({
-      where: { tenant_id: tenantId, is_active: true },
-    });
-    return calculateSubscriptionPricing(activeBarbers).total;
+    const [activeBarbers, descontos] = await Promise.all([
+      prismaBase.barberProfile.count({
+        where: { tenant_id: tenantId, is_active: true },
+      }),
+      referralService.activeDiscountPercents(tenantId),
+    ]);
+
+    const bruto = calculateSubscriptionPricing(activeBarbers).total;
+    return applyReferralDiscount(bruto, descontos).total;
+  }
+
+  /** Mesma conta, aberta para exibição no painel. */
+  async priceBreakdownFor(tenantId: string) {
+    const [activeBarbers, descontos] = await Promise.all([
+      prismaBase.barberProfile.count({
+        where: { tenant_id: tenantId, is_active: true },
+      }),
+      referralService.activeDiscountPercents(tenantId),
+    ]);
+
+    const pricing = calculateSubscriptionPricing(activeBarbers);
+    const comDesconto = applyReferralDiscount(pricing.total, descontos);
+
+    return {
+      ...pricing,
+      subtotal: pricing.total,
+      discountPercent: comDesconto.discountPercent,
+      discountValue: comDesconto.discountValue,
+      total: comDesconto.total,
+    };
   }
 
   /**
@@ -183,6 +213,40 @@ export class SubscriptionService {
         ...(estavaSuspensaPorNos ? { is_active: true } : {}),
       },
     });
+
+    // Se esta barbearia entrou por indicação, quem a indicou ganha o desconto
+    // AGORA — no primeiro pagamento confirmado, não no cadastro. Premiar no
+    // cadastro tornaria o programa autofinanciado por contas fantasma.
+    //
+    // `confirmReferral` é idempotente por `confirmed_at`, então chamar em todo
+    // pagamento (o webhook repete) não gera desconto novo a cada mês.
+    await this.confirmarIndicacao(tenantId);
+  }
+
+  /**
+   * Concede o desconto a quem indicou este tenant e reajusta a mensalidade DELE.
+   *
+   * Falhas são registradas e engolidas de propósito: o pagamento da barbearia já
+   * foi confirmado acima, e um erro no programa de indicação não pode fazer o
+   * webhook devolver 500 e o Asaas reprocessar um pagamento que já está certo.
+   */
+  private async confirmarIndicacao(referredTenantId: string): Promise<void> {
+    try {
+      const referral = await prismaBase.referral.findUnique({
+        where: { referred_tenant_id: referredTenantId },
+        select: { referrer_tenant_id: true, confirmed_at: true },
+      });
+      if (!referral || referral.confirmed_at) return;
+
+      await referralService.confirmReferral(referredTenantId);
+      // O indicador passa a pagar menos a partir da próxima cobrança.
+      await this.syncValue(referral.referrer_tenant_id);
+    } catch (err) {
+      console.warn('[Indicação] Falha ao conceder desconto:', {
+        referredTenantId,
+        err: (err as Error).message,
+      });
+    }
   }
 
   /**
