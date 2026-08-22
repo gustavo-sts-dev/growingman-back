@@ -17,12 +17,16 @@ services:
     dockerfilePath: ./Dockerfile
     dockerContext: .
     region: oregon # sem região no Brasil; oregon é a mais barata
-    # Free hiberna após 15 min parado: a primeira requisição depois disso leva
-    # ~50s. Só o banco é pago aqui, por escolha de custo.
-    plan: free
+    # NÃO rebaixar para `free`: o plano gratuito hiberna após 15 min sem
+    # tráfego, e hibernar mata o processo Node — junto com o worker que dispara
+    # os lembretes de agendamento. Job com hora marcada exige processo vivo
+    # naquela hora. O free também cobra ~50s de espera na primeira requisição
+    # depois de acordar.
+    plan: starter
     healthCheckPath: /health/live
-    # Sem `preDeployCommand`: o plano free não o executa. As migrations foram
-    # para o CMD do Dockerfile, que roda em qualquer plano.
+    # Migrations vivem no CMD do Dockerfile (ver Dockerfile) e não em
+    # `preDeployCommand`, decisão herdada de quando isto rodava no plano free,
+    # que não executa preDeploy. Funciona em qualquer plano, então ficou.
     envVars:
       - key: NODE_ENV
         value: production
@@ -101,6 +105,14 @@ services:
 
   # Key Value (Redis) mora em `services`, não em `databases` — só o Postgres
   # fica lá. BullMQ perde jobs sob despejo, daí `noeviction`.
+  #
+  # ATENÇÃO — o plano `free` NÃO tem persistência em disco, e o Render pode
+  # reiniciar a instância a qualquer momento, apagando tudo. Como os lembretes
+  # de agendamento vivem aqui como jobs com atraso (às vezes por dias), um
+  # reinício os apaga em silêncio: ninguém recebe e nada aparece no log.
+  #
+  # Para lembrete confiável isto precisa virar plano pago. Atenção ao migrar: o
+  # próprio upgrade de free para pago também apaga os dados existentes.
   - type: keyvalue
     name: growingman-redis
     region: oregon

@@ -30,6 +30,18 @@ const QUEUE_NAME = 'booking-reminder';
 let queue: Queue<ReminderPayload> | null = null;
 let worker: Worker<ReminderPayload> | null = null;
 let connection: Redis | null = null;
+/**
+ * Logger guardado no start, para `scheduleBookingReminder` e
+ * `cancelBookingReminder` poderem relatar falha. Elas não recebem `request`
+ * (rodam a partir do service), então não têm `req.log` à mão.
+ */
+let logger: JobLogger | null = null;
+
+interface JobLogger {
+  info: (obj: unknown, msg?: string) => void;
+  warn: (obj: unknown, msg?: string) => void;
+  error: (obj: unknown, msg?: string) => void;
+}
 
 interface ReminderPayload {
   bookingId: string;
@@ -56,12 +68,9 @@ export function reminderDelayMs(startTime: Date, now: number = Date.now()): numb
  * Sobe fila e worker. Chamado uma vez no boot (server.ts).
  * Idempotente: chamar duas vezes não cria duas instâncias.
  */
-export function startBookingReminders(log: {
-  info: (obj: unknown, msg?: string) => void;
-  warn: (obj: unknown, msg?: string) => void;
-  error: (obj: unknown, msg?: string) => void;
-}): void {
+export function startBookingReminders(log: JobLogger): void {
   if (queue) return;
+  logger = log;
 
   if (!env.REDIS_URL) {
     log.warn(
@@ -74,6 +83,19 @@ export function startBookingReminders(log: {
   // maxRetriesPerRequest: null é exigência do BullMQ para o comando BRPOPLPUSH.
   connection = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null });
   const conn = connection as unknown as ConnectionOptions;
+
+  // O ioredis NÃO lança quando o Redis está inalcançável — ele reconecta em
+  // segundo plano, calado. Sem estes handlers o boot anunciava "lembretes
+  // ativos" e nada funcionava, sem uma linha de log explicando o porquê.
+  connection.on('error', (err) => {
+    log.error(
+      { feature: 'booking-reminder', err: err.message },
+      'Redis inacessível: lembretes NÃO serão enviados.',
+    );
+  });
+  connection.on('ready', () => {
+    log.info({ feature: 'booking-reminder' }, 'Redis conectado.');
+  });
 
   queue = new Queue<ReminderPayload>(QUEUE_NAME, { connection: conn });
 
@@ -92,7 +114,12 @@ export function startBookingReminders(log: {
     );
   });
 
-  log.info({ feature: 'booking-reminder' }, 'Lembretes de agendamento ativos.');
+  // "iniciando" e não "ativos": neste ponto a conexão ainda nem foi tentada.
+  // Quem confirma que está de pé é o evento `ready` acima.
+  log.info(
+    { feature: 'booking-reminder' },
+    'Lembretes de agendamento iniciando (aguardando Redis).',
+  );
 }
 
 /**
@@ -107,10 +134,25 @@ export async function scheduleBookingReminder(params: {
   tenantId: string;
   startTime: Date;
 }): Promise<void> {
-  if (!queue) return;
+  if (!queue) {
+    logger?.warn(
+      { bookingId: params.bookingId },
+      'Lembrete não agendado: fila não iniciada (sem Redis?).',
+    );
+    return;
+  }
 
   const delay = reminderDelayMs(params.startTime);
-  if (delay === null) return;
+  if (delay === null) {
+    // Não é erro: é a regra de negócio (menos de 15 min de antecedência).
+    // Mas precisa aparecer, senão "nenhum lembrete" e "lembrete quebrado"
+    // ficam indistinguíveis de fora.
+    logger?.info(
+      { bookingId: params.bookingId, startTime: params.startTime.toISOString() },
+      `Lembrete dispensado: faltam menos de ${REMINDER_MINUTES_BEFORE} min para o horário.`,
+    );
+    return;
+  }
 
   try {
     await queue.add(
@@ -126,8 +168,18 @@ export async function scheduleBookingReminder(params: {
         backoff: { type: 'exponential', delay: 30_000 },
       },
     );
-  } catch {
-    // Engolido de propósito — ver docblock.
+    logger?.info(
+      { bookingId: params.bookingId, emMs: delay },
+      'Lembrete de agendamento enfileirado.',
+    );
+  } catch (err) {
+    // NÃO relança: o agendamento já está gravado e não pode ser desfeito por
+    // causa do lembrete. Mas engolir sem registrar deixava a falha invisível —
+    // era o que impedia de saber por que a fila estava vazia.
+    logger?.error(
+      { bookingId: params.bookingId, err: (err as Error).message },
+      'Falha ao enfileirar lembrete de agendamento.',
+    );
   }
 }
 
@@ -143,8 +195,13 @@ export async function cancelBookingReminder(bookingId: string): Promise<void> {
   try {
     const job = await queue.getJob(jobIdFor(bookingId));
     await job?.remove();
-  } catch {
-    // Idem: cancelar o agendamento não pode falhar por causa do lembrete.
+  } catch (err) {
+    // Idem: cancelar o agendamento não pode falhar por causa do lembrete —
+    // mas a falha fica registrada, senão sobra um lembrete fantasma sem rastro.
+    logger?.warn(
+      { bookingId, err: (err as Error).message },
+      'Falha ao remover lembrete de agendamento cancelado.',
+    );
   }
 }
 
