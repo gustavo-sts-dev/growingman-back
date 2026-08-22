@@ -1,5 +1,13 @@
 node_modules
 scripts
+# `scripts` acima não tem barra nem âncora, então o Git o aplica a QUALQUER
+# diretório com esse nome — e acabou engolindo `src/scripts/` inteiro, que é
+# código-fonte. As duas linhas abaixo reincluem só o que precisa existir em
+# produção. Negação exige reincluir o DIRETÓRIO antes do arquivo: não dá para
+# resgatar um arquivo cujo diretório-pai está excluído.
+!src/scripts/
+src/scripts/*
+!src/scripts/create-superadmin.ts
 dist
 deploy-backups
 .env
