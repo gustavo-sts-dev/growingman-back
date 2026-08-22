@@ -18,6 +18,8 @@ import { env } from '../../config/env';
 const TIPO_STATUS = 'MessageStatusCallback';
 const TIPO_DESCONECTADO = 'DisconnectedCallback';
 const TIPO_CONECTADO = 'ConnectedCallback';
+/** "Ao enviar" no painel. O campo `error` só vem quando o envio FALHOU. */
+const TIPO_ENVIO = 'DeliveryCallback';
 
 /**
  * Compara em tempo constante.
@@ -64,6 +66,19 @@ export class ZapiWebhookController {
 
       case TIPO_CONECTADO:
         req.log.info({ evento: tipo }, 'WhatsApp reconectado.');
+        break;
+
+      case TIPO_ENVIO:
+        // Dispara a CADA mensagem enviada, então o sucesso é silencioso — logar
+        // todo envio encheria o log sem informar nada que já não saibamos (nós
+        // é que mandamos). O que interessa é a falha, e ela se identifica pela
+        // presença do campo `error`.
+        if (evento?.error) {
+          req.log.warn(
+            { evento: tipo, motivo: evento.error },
+            'Falha ao entregar mensagem no WhatsApp.',
+          );
+        }
         break;
 
       case TIPO_STATUS:

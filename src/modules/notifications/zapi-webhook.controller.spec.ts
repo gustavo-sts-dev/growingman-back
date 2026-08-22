@@ -125,6 +125,37 @@ describe('ZapiWebhookController', () => {
       expect(registrado).toContain('READ');
     });
 
+    it('envio com FALHA vira aviso — é o que avisa que o PIN não saiu', async () => {
+      const { reply } = makeReply();
+      const { req, log } = makeReq(SEGREDO, {
+        type: 'DeliveryCallback',
+        error: 'number does not exist',
+        phone: '5579996352942',
+      });
+
+      await controller.receive(req, reply);
+
+      expect(log.warn).toHaveBeenCalled();
+      // Nem no aviso de falha o telefone entra no log.
+      expect(JSON.stringify(log.warn.mock.calls)).not.toContain('5579996352942');
+    });
+
+    it('envio BEM-SUCEDIDO não polui o log', async () => {
+      // Dispara a cada mensagem enviada; logar todas não informaria nada — nós
+      // é que mandamos.
+      const { reply, state } = makeReply();
+      const { req, log } = makeReq(SEGREDO, {
+        type: 'DeliveryCallback',
+        phone: '5579996352942',
+      });
+
+      await controller.receive(req, reply);
+
+      expect(state.statusCode).toBe(200);
+      expect(log.warn).not.toHaveBeenCalled();
+      expect(log.error).not.toHaveBeenCalled();
+    });
+
     it('tipo desconhecido responde 200 em vez de erro', async () => {
       // Erro aqui faria a Z-API reenviar em laço algo que nunca vamos processar.
       const { reply, state } = makeReply();
