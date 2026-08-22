@@ -9,6 +9,8 @@ import {
   paymentRepository,
   PaymentRecord,
 } from '../repositories/payment.repository';
+import { subscriptionService } from '../../tenants/services/subscription.service';
+import { prismaBase } from '../../../shared/plugins/prisma';
 
 export class PaymentController {
   // Injeção do repositório (DIP). O default usa a impl Prisma; testes injetam fake.
@@ -41,6 +43,64 @@ export class PaymentController {
     await this.repo.refund(paymentRecord.id, paymentRecord.booking_id);
   }
 
+  /**
+   * Cobrança da MENSALIDADE da barbearia (assinatura Growingman).
+   *
+   * Estas cobranças não existem na tabela `Payment` — lá moram pagamentos de
+   * corte feitos pelo cliente final. O que elas movem é a situação da assinatura
+   * do tenant, e o vínculo é o id da assinatura no Asaas.
+   *
+   * Mantém o mesmo modelo Zero-Trust do resto do webhook: o payload diz o que
+   * aconteceu, mas quem decide é a consulta à API do Asaas. Um POST forjado nesta
+   * rota pública poderia, senão, reativar uma barbearia suspensa de graça.
+   */
+  private handleSaasSubscriptionCharge = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    event: string,
+    paymentId: string,
+    subscriptionId: string,
+  ) => {
+    const tenant = await prismaBase.tenant.findFirst({
+      where: { asaas_subscription_id: subscriptionId },
+      select: { id: true },
+    });
+
+    if (!tenant) {
+      // 200 de propósito: um 4xx faria o Asaas reenviar em loop para sempre por
+      // uma assinatura que simplesmente não é nossa.
+      req.log.warn({ subscriptionId }, '[Asaas Webhook] Assinatura sem tenant correspondente.');
+      return reply.send({ received: true, ignored: true, reason: 'Subscription not found' });
+    }
+
+    let status: string;
+    try {
+      status = (await asaasService.getPaymentStatus(paymentId)).status;
+    } catch (error) {
+      req.log.error(
+        { err: error, paymentId, tenantId: tenant.id },
+        '[Asaas Webhook] Falha na validação Zero-Trust da mensalidade.',
+      );
+      // 500 pede reenvio: melhor tentar de novo do que perder a inadimplência.
+      return reply.status(500).send({ message: 'Erro ao validar mensalidade no gateway' });
+    }
+
+    if (status === 'RECEIVED' || status === 'CONFIRMED') {
+      await subscriptionService.markPaid(tenant.id);
+      req.log.info({ tenantId: tenant.id }, '[Asaas Webhook] Mensalidade paga, assinatura ativa.');
+    } else if (status === 'OVERDUE') {
+      await subscriptionService.markOverdue(tenant.id);
+      req.log.warn({ tenantId: tenant.id }, '[Asaas Webhook] Mensalidade vencida, carência iniciada.');
+    } else {
+      req.log.info(
+        { tenantId: tenant.id, event, status },
+        '[Asaas Webhook] Mensalidade sem transição aplicável.',
+      );
+    }
+
+    return reply.send({ received: true });
+  };
+
   // Rota pública de Webhook chamada pelo Asaas (Zero-Trust Model)
   webhookAsaas = async (req: FastifyRequest, reply: FastifyReply) => {
     const payload = req.body as any;
@@ -53,6 +113,20 @@ export class PaymentController {
     const paymentId = payment.id;
 
     req.log.info({ event, paymentId }, '[Asaas Webhook] Notificação recebida.');
+
+    // 0. Mensalidade do SaaS x pagamento de corte.
+    //
+    // O Asaas NÃO emite webhook de assinatura, só de COBRANÇA: o que chega quando a
+    // mensalidade vence ou é paga é um evento de pagamento igual a este, e a única
+    // coisa que o distingue é o campo `subscription`.
+    //
+    // Sem este desvio a mensalidade cairia na busca por `Payment` logo abaixo,
+    // não acharia nada (ela nunca foi gravada lá — aquela tabela é de pagamento
+    // de corte) e seria descartada como "Payment not found". A inadimplência
+    // passaria despercebida.
+    if (payment.subscription) {
+      return this.handleSaasSubscriptionCharge(req, reply, event, paymentId, payment.subscription);
+    }
 
     // 1. Procurar o Pagamento no nosso Banco usando Prisma
     // IMPORTANTE: Como é um webhook externo, não temos o tenantId no Header.

@@ -44,6 +44,27 @@ enum PaymentStatus {
   FAILED
 }
 
+/**
+ * Situação da assinatura da barbearia no Asaas.
+ *
+ * Deliberadamente SEPARADA de `is_active`: inadimplência tira a página pública
+ * do ar, mas o dono precisa continuar entrando no painel para pagar. Se o mesmo
+ * campo fizesse as duas coisas, cortar por falta de pagamento trancaria a pessoa
+ * do lado de fora e a única saída seria o suporte.
+ */
+enum SubscriptionStatus {
+  /** Sem cobrança ainda: cortesia de lançamento ou BILLING_ENABLED desligado. */
+  TRIAL
+  /** Assinatura criada e em dia. */
+  ACTIVE
+  /** Cobrança vencida. Ainda dentro da carência — nada foi cortado. */
+  OVERDUE
+  /** Carência esgotada: página pública fora do ar. */
+  SUSPENDED
+  /** Assinatura encerrada no gateway. */
+  CANCELED
+}
+
 enum CashRegisterStatus {
   OPEN
   CLOSED
@@ -108,6 +129,17 @@ model Tenant {
   // Enquanto estiver no futuro, não há cobrança da assinatura.
   trial_ends_at             DateTime? @db.Timestamptz()
   is_active                 Boolean  @default(true)
+
+  // ── Assinatura recorrente (Asaas) ──────────────────────────────────────────
+  // O Asaas gera as cobranças sozinho a partir da assinatura; não há cron de
+  // faturamento do nosso lado. O que chega para nós são webhooks de COBRANÇA
+  // (o Asaas não tem webhook de assinatura), e é por eles que a situação abaixo
+  // é atualizada.
+  asaas_customer_id         String?  @db.VarChar(64)
+  asaas_subscription_id     String?  @db.VarChar(64)
+  subscription_status       SubscriptionStatus @default(TRIAL)
+  /** Quando a primeira cobrança venceu sem pagamento. Base da carência. */
+  overdue_since             DateTime? @db.Timestamptz()
   stripe_account_id         String?  @db.VarChar(255)
   // Credenciais Mercado Pago do DONO da barbearia (pagamento do cliente/corte).
   // Nullable: nem todo tenant terá pagamento online (PIX) ativo.
@@ -155,6 +187,8 @@ model Tenant {
 
   @@index([slug])
   @@index([custom_domain])
+  // O webhook de cobrança traz o id da assinatura e precisa achar o tenant por ele.
+  @@index([asaas_subscription_id])
 }
 
 model User {

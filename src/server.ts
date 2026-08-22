@@ -6,6 +6,10 @@ import {
   startBookingReminders,
   stopBookingReminders,
 } from './modules/bookings/jobs/booking-reminder.job';
+import {
+  startSubscriptionSweep,
+  stopSubscriptionSweep,
+} from './modules/tenants/jobs/subscription-sweep.job';
 
 let shuttingDown = false;
 
@@ -26,6 +30,7 @@ async function gracefulShutdown(reason: string, exitCode = 0) {
     // Antes do Prisma: o worker pode estar no meio de um envio que consulta o
     // banco, e fechar a conexão embaixo dele geraria erro no shutdown.
     await stopBookingReminders();
+    stopSubscriptionSweep();
     await prismaBase.$disconnect();
     clearTimeout(forceExit);
     process.exit(exitCode);
@@ -54,6 +59,10 @@ async function main() {
     // Depois do listen: se a fila não subir (Redis fora), o servidor continua
     // atendendo. Lembrete é acessório; agendar não pode depender dele.
     startBookingReminders(app.log);
+
+    // Suspende quem passou da carência. Não depende de Redis: é um intervalo no
+    // próprio processo, porque o fim da tolerância é tempo passando, não evento.
+    startSubscriptionSweep(app.log);
   } catch (error) {
     app.log.fatal(error, 'Server failed to start');
     await prismaBase.$disconnect();

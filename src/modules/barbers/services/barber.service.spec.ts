@@ -111,10 +111,16 @@ const baseCreate = {
 describe('BarberService (repositório em memória — sem Prisma)', () => {
   let repo: InMemoryBarberRepository;
   let service: BarberService;
+  let syncCalls: string[];
 
   beforeEach(() => {
     repo = new InMemoryBarberRepository();
-    service = new BarberService(repo);
+    syncCalls = [];
+    // Dublê da sincronização de mensalidade: mantém a suíte sem Prisma e ainda
+    // permite afirmar QUANDO o valor da assinatura precisa ser recalculado.
+    service = new BarberService(repo, async (tenantId) => {
+      syncCalls.push(tenantId);
+    });
   });
 
   it('create() devolve DTO sem password_hash e usa a comissão informada', async () => {
@@ -144,6 +150,46 @@ describe('BarberService (repositório em memória — sem Prisma)', () => {
     await expect(
       service.update(b.id, TENANT, { email: 'a@x.com' } as any),
     ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  // A mensalidade é base + valor por profissional ATIVO. Sem esta sincronização
+  // a barbearia cresce e segue pagando o valor antigo — em silêncio, porque
+  // nada no sistema compara o que ela tem com o que ela paga.
+  it('cadastrar profissional recalcula a mensalidade', async () => {
+    await service.create(TENANT, baseCreate);
+    expect(syncCalls).toEqual([TENANT]);
+  });
+
+  it('desativar profissional recalcula a mensalidade', async () => {
+    const b = await service.create(TENANT, baseCreate);
+    syncCalls = [];
+
+    await service.update(b.id, TENANT, { isActive: false } as any);
+
+    expect(syncCalls).toEqual([TENANT]);
+  });
+
+  it('editar nome NÃO gasta chamada ao gateway', async () => {
+    const b = await service.create(TENANT, baseCreate);
+    syncCalls = [];
+
+    await service.update(b.id, TENANT, { fullName: 'Outro Nome' } as any);
+
+    // Renomear não muda a contagem de ativos: cobrar o Asaas aqui seria só
+    // latência e risco de rate limit.
+    expect(syncCalls).toEqual([]);
+  });
+
+  it('os dois caminhos de delete recalculam a mensalidade', async () => {
+    const semHistorico = await service.create(TENANT, baseCreate);
+    const comHistorico = await service.create(TENANT, { ...baseCreate, email: 'outro@x.com' });
+    repo.history.set(comHistorico.id, 5);
+    syncCalls = [];
+
+    await service.delete(semHistorico.id, TENANT); // hard delete
+    await service.delete(comHistorico.id, TENANT); // soft delete
+
+    expect(syncCalls).toEqual([TENANT, TENANT]);
   });
 
   it('delete() faz HARD delete sem histórico', async () => {

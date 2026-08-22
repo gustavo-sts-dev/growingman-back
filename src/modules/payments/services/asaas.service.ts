@@ -12,6 +12,29 @@ interface CustomerResponse {
   email?: string;
 }
 
+interface SubscriptionResponse {
+  id: string;
+  customer: string;
+  value: number;
+  cycle: string;
+  status: string;
+  nextDueDate: string;
+}
+
+/**
+ * O Asaas espera AAAA-MM-DD. `toISOString()` devolve UTC, então às 21h no
+ * Brasil o vencimento saltaria para o dia seguinte — a cobrança venceria um dia
+ * antes do combinado.
+ */
+function toAsaasDate(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Sao_Paulo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 interface PaymentResponse {
   id: string;
   invoiceUrl: string;
@@ -75,6 +98,130 @@ export class AsaasService {
     }
 
     return data as CustomerResponse;
+  }
+
+  /**
+   * Cria a ASSINATURA recorrente da barbearia.
+   *
+   * A partir daqui o Asaas gera as cobranças mensais sozinho — não existe cron
+   * de faturamento do nosso lado. O que precisamos fazer é reagir aos webhooks
+   * de cobrança (o Asaas não emite webhook de assinatura, só de cobrança).
+   *
+   * `nextDueDate` é só a PRIMEIRA cobrança; as seguintes saem do `cycle`.
+   */
+  async createSubscription(params: {
+    customerId: string;
+    value: number;
+    nextDueDate: Date;
+    description: string;
+  }): Promise<SubscriptionResponse> {
+    const body = {
+      customer: params.customerId,
+      billingType: 'PIX',
+      cycle: 'MONTHLY',
+      value: params.value,
+      nextDueDate: toAsaasDate(params.nextDueDate),
+      description: params.description,
+    };
+
+    const response = await fetch(`${this.baseUrl}/subscriptions`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error('Asaas Create Subscription Error:', data);
+      throw new AppError(
+        data.errors?.[0]?.description || 'Erro ao criar assinatura no Asaas',
+        400,
+      );
+    }
+
+    return data as SubscriptionResponse;
+  }
+
+  /**
+   * Atualiza o VALOR da assinatura.
+   *
+   * A mensalidade não é fixa: varia com o número de profissionais ativos e, a
+   * partir do programa de indicação, com os descontos vigentes. Sem esta
+   * chamada, a barbearia cresce ou ganha desconto e continua sendo cobrada pelo
+   * valor antigo — em silêncio, porque nada no sistema compara os dois.
+   *
+   * `updatePendingPayments` corrige também a cobrança já emitida e não paga;
+   * sem isso o mês corrente sairia pelo valor velho.
+   */
+  async updateSubscriptionValue(
+    subscriptionId: string,
+    value: number,
+  ): Promise<SubscriptionResponse> {
+    const response = await fetch(`${this.baseUrl}/subscriptions/${subscriptionId}`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ value, updatePendingPayments: true }),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
+    });
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error('Asaas Update Subscription Error:', data);
+      throw new AppError(
+        data.errors?.[0]?.description || 'Erro ao atualizar assinatura no Asaas',
+        400,
+      );
+    }
+
+    return data as SubscriptionResponse;
+  }
+
+  /**
+   * Cobranças já geradas por uma assinatura.
+   *
+   * Criar a assinatura já emite a primeira cobrança, mas a resposta de
+   * `/subscriptions` não traz o `invoiceUrl` nem o id dela — e é exatamente isso
+   * que a tela de cadastro precisa para mostrar o PIX. Só esta consulta devolve.
+   */
+  async listSubscriptionPayments(subscriptionId: string): Promise<PaymentResponse[]> {
+    const response = await fetch(
+      `${this.baseUrl}/subscriptions/${subscriptionId}/payments`,
+      {
+        method: 'GET',
+        headers: this.getHeaders(),
+        signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
+      },
+    );
+
+    const data = await response.json();
+    if (!response.ok) {
+      console.error('Asaas List Subscription Payments Error:', data);
+      throw new AppError('Erro ao consultar cobranças da assinatura', 400);
+    }
+
+    return (data.data ?? []) as PaymentResponse[];
+  }
+
+  /**
+   * Cancela a assinatura no Asaas.
+   *
+   * Usado no rollback do cadastro: se a gravação local falhar depois da
+   * assinatura criada, ficaria uma cobrança mensal recorrente para uma barbearia
+   * que não existe — pior que a fatura avulsa órfã de antes, porque se repete.
+   */
+  async deleteSubscription(subscriptionId: string): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/subscriptions/${subscriptionId}`, {
+      method: 'DELETE',
+      headers: this.getHeaders(),
+      signal: AbortSignal.timeout(ASAAS_HTTP_TIMEOUT_MS),
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      console.error('Asaas Delete Subscription Error:', data);
+      throw new AppError('Erro ao cancelar assinatura no Asaas', 400);
+    }
   }
 
   // 2. Cria a cobrança PIX da assinatura SaaS na conta master.

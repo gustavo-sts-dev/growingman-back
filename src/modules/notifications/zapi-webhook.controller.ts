@@ -1,6 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { timingSafeEqual } from 'node:crypto';
 import { env } from '../../config/env';
+import { segredoConfere } from './segredo-webhook';
 
 /**
  * Receptor dos webhooks da Z-API (WhatsApp).
@@ -20,20 +20,6 @@ const TIPO_DESCONECTADO = 'DisconnectedCallback';
 const TIPO_CONECTADO = 'ConnectedCallback';
 /** "Ao enviar" no painel. O campo `error` só vem quando o envio FALHOU. */
 const TIPO_ENVIO = 'DeliveryCallback';
-
-/**
- * Compara em tempo constante.
- *
- * `===` em string vaza o tamanho do prefixo correto pelo tempo de resposta, o
- * que permite descobrir o segredo caractere a caractere. O buffer de tamanho
- * diferente é tratado antes porque `timingSafeEqual` lança nesse caso.
- */
-function segredoConfere(recebido: string, esperado: string): boolean {
-  const a = Buffer.from(recebido);
-  const b = Buffer.from(esperado);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
-}
 
 export class ZapiWebhookController {
   receive = async (

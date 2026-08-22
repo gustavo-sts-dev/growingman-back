@@ -1,3 +1,4 @@
+import { subscriptionService } from '../../tenants/services/subscription.service';
 import { AppError } from '../../../shared/errors/AppError';
 import * as bcrypt from 'bcryptjs';
 import {
@@ -27,7 +28,19 @@ const BCRYPT_SALT_ROUNDS = 10;
  * comissões NÃO é deletado fisicamente — vira soft-delete (is_active = false).
  */
 export class BarberService {
-  constructor(private readonly repo: IBarberRepository = barberRepository) {}
+  constructor(
+    private readonly repo: IBarberRepository = barberRepository,
+    /**
+     * Sincroniza a mensalidade quando a contagem de profissionais muda.
+     *
+     * Injetado, e não importado direto, pelo mesmo motivo do repositório: este
+     * serviço não conhece Prisma nem gateway de pagamento, e os testes rodam
+     * inteiros em memória. Chamar o singleton aqui dentro faria cada teste de
+     * barbeiro abrir conexão com o banco.
+     */
+    private readonly syncSubscription: (tenantId: string) => Promise<void> = (tenantId) =>
+      subscriptionService.syncValue(tenantId),
+  ) {}
 
   /** Mapeia o barbeiro (User público + profile) para o DTO de resposta. */
   private toBarberDto(barber: BarberWithProfile, globalRate: number) {
@@ -133,6 +146,10 @@ export class BarberService {
       avatarUrl: data.avatarUrl,
     });
 
+    // A mensalidade é base + valor por profissional ativo. Sem esta sincronização
+    // a barbearia cresce e continua pagando o valor antigo, em silêncio.
+    await this.syncSubscription(tenantId);
+
     return this.toBarberDto(created, commissionRate ?? 0);
   }
 
@@ -156,6 +173,12 @@ export class BarberService {
       avatarUrl: data.avatarUrl,
     });
 
+    // Só ativar/desativar mexe na contagem — trocar nome ou avatar não deve
+    // gastar uma chamada ao Asaas.
+    if (data.isActive !== undefined) {
+      await this.syncSubscription(tenantId);
+    }
+
     return this.toBarberDto(updated, await this.repo.getGlobalCommissionRate(tenantId));
   }
 
@@ -171,10 +194,12 @@ export class BarberService {
     const history = await this.repo.countHistory(id, tenantId);
     if (history > 0) {
       await this.repo.deactivate(id, tenantId);
+      await this.syncSubscription(tenantId);
       return { softDeleted: true };
     }
 
     await this.repo.hardDelete(id);
+    await this.syncSubscription(tenantId);
     return { softDeleted: false };
   }
 

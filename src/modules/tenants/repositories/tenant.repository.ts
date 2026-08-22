@@ -30,6 +30,12 @@ const OWNER_TENANT_SELECT = {
   cancellation_policy_hours: true,
   global_commission_rate: true,
   mp_access_token: true, mp_user_id: true,
+  // Situação da assinatura. Fica SÓ no select do dono: a página pública não
+  // deve anunciar ao cliente final que a barbearia está inadimplente.
+  //
+  // `asaas_customer_id` / `asaas_subscription_id` ficam de fora de propósito —
+  // são identificadores internos do gateway e não têm uso no painel.
+  subscription_status: true, overdue_since: true, trial_ends_at: true,
 } as const;
 
 export type PublicTenant = Prisma.TenantGetPayload<{ select: typeof PUBLIC_TENANT_SELECT }>;

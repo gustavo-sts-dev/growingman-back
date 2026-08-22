@@ -151,6 +151,11 @@ export const tenantSlugParamsSchema = z.object({
 // Schema = allowlist de campos atualizáveis pelo dono. Campos administrativos
 // (plan_tier, is_active, id, timestamps) NÃO estão aqui e por
 // isso não podem ser setados pelo cliente (mass-assignment protection).
+//
+// Os campos de assinatura (subscription_status, overdue_since, asaas_*) seguem a
+// mesma regra, e aqui isso vale dinheiro: `is_active` é o que a suspensão por
+// inadimplência desliga. Se qualquer um deles entrasse nesta allowlist, o dono
+// reativaria a própria barbearia por um PATCH, sem pagar.
 // Todos opcionais (é um PATCH parcial).
 export const updateMyTenantSchema = z.object({
   name: z.string().min(1).max(255).optional(),

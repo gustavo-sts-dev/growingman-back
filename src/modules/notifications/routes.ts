@@ -1,6 +1,7 @@
 import { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { zapiWebhookController } from './zapi-webhook.controller';
+import { uazapiWebhookController } from './uazapi-webhook.controller';
 
 export async function zapiWebhookRoutes(app: FastifyInstance) {
   /**
@@ -26,4 +27,28 @@ export async function zapiWebhookRoutes(app: FastifyInstance) {
       hide: true, // Oculta no Swagger: a URL É o segredo.
     },
   }, zapiWebhookController.receive as any);
+
+  /**
+   * Receptor dos webhooks da uazapi — o provedor de RESERVA. URL a cadastrar no
+   * painel:
+   *   https://<api>/api/webhooks/uazapi/<UAZAPI_WEBHOOK_SECRET>
+   *
+   * Cadastrar com `addUrlEvents: false`: com ele ligado a uazapi anexa
+   * `/<evento>` à URL e a requisição não bate nesta rota. O corpo já traz
+   * `EventType`, que é como o controller discrimina.
+   *
+   * SEC: mesmo raciocínio da rota da Z-API — pública por necessidade, com o
+   * segredo no caminho e o rate limit como segunda linha de defesa.
+   */
+  app.post('/uazapi/:secret', {
+    config: {
+      rateLimit: { max: 120, timeWindow: '1 minute' },
+    },
+    schema: {
+      tags: ['Webhooks'],
+      summary: 'uazapi (WhatsApp) webhook receiver',
+      params: z.object({ secret: z.string().min(1).max(200) }),
+      hide: true, // Oculta no Swagger: a URL É o segredo.
+    },
+  }, uazapiWebhookController.receive as any);
 }

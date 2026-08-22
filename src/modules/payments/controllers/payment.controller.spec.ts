@@ -4,6 +4,9 @@ import { PaymentController } from './payment.controller';
 import { prisma } from '../../../shared/plugins/prisma';
 import { mercadoPagoService } from '../services/mercadopago.service';
 import { env } from '../../../config/env';
+import { prismaBase } from '../../../shared/plugins/prisma';
+import { asaasService } from '../services/asaas.service';
+import { subscriptionService } from '../../tenants/services/subscription.service';
 
 // Mock do Prisma. $transaction executa o callback com um "tx" que reusa os
 // mesmos mocks (payment/booking/transaction) — suficiente para asserções.
@@ -18,8 +21,15 @@ vi.mock('../../../shared/plugins/prisma', () => {
       transaction,
       $transaction: vi.fn(async (cb: any) => cb({ payment, booking, transaction })),
     },
+    // O desvio da mensalidade SaaS roda fora de requisição (webhook, sem
+    // tenantStorage) e por isso usa o client sem escopo de tenant.
+    prismaBase: { tenant: { findFirst: vi.fn() } },
   };
 });
+
+vi.mock('../../tenants/services/subscription.service', () => ({
+  subscriptionService: { markPaid: vi.fn(), markOverdue: vi.fn() },
+}));
 
 // Mock do gateway MP (zero-trust: o webhook reconsulta o status real).
 vi.mock('../services/mercadopago.service', () => ({
@@ -337,5 +347,116 @@ describe('PaymentController.webhookMercadoPago — HMAC signature (SEC-2-1)', ()
       expect.objectContaining({ where: { gateway_transaction_id: 'mp-tx-123' } }),
     );
     expect(reply.statusCode).not.toBe(401);
+  });
+});
+
+/**
+ * Cobrança da MENSALIDADE da barbearia.
+ *
+ * O Asaas não emite webhook de assinatura, só de COBRANÇA: o evento que chega
+ * quando a mensalidade vence é indistinguível de um pagamento de corte, exceto
+ * pelo campo `subscription`. Sem o desvio, a mensalidade cairia na busca por
+ * `Payment` (tabela de pagamento de corte), não acharia nada e seria descartada
+ * como "not found" — a inadimplência passaria despercebida para sempre.
+ */
+describe('PaymentController.webhookAsaas — mensalidade do SaaS', () => {
+  let controller: PaymentController;
+  const repo = { findByGatewayTransactionId: vi.fn() } as any;
+
+  const payloadMensalidade = (event: string) => ({
+    event,
+    payment: { id: 'pay-sub-1', subscription: 'sub-1' },
+  });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    controller = new PaymentController(repo);
+    vi.mocked(prismaBase.tenant.findFirst).mockResolvedValue({ id: 'tenant-1' } as any);
+  });
+
+  it('mensalidade paga reativa a assinatura', async () => {
+    vi.mocked(asaasService.getPaymentStatus).mockResolvedValue({ status: 'RECEIVED' } as any);
+    const reply = makeReply();
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_RECEIVED') }), reply);
+
+    expect(subscriptionService.markPaid).toHaveBeenCalledWith('tenant-1');
+    expect(reply.statusCode).toBe(200);
+  });
+
+  it('mensalidade vencida inicia a carência', async () => {
+    vi.mocked(asaasService.getPaymentStatus).mockResolvedValue({ status: 'OVERDUE' } as any);
+    const reply = makeReply();
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_OVERDUE') }), reply);
+
+    expect(subscriptionService.markOverdue).toHaveBeenCalledWith('tenant-1');
+  });
+
+  it('NUNCA confia no payload: quem decide é a consulta ao Asaas', async () => {
+    // Esta rota é pública e sem assinatura criptográfica. Um POST forjado
+    // dizendo "PAYMENT_RECEIVED" reativaria uma barbearia suspensa de graça.
+    vi.mocked(asaasService.getPaymentStatus).mockResolvedValue({ status: 'OVERDUE' } as any);
+    const reply = makeReply();
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_RECEIVED') }), reply);
+
+    expect(subscriptionService.markPaid).not.toHaveBeenCalled();
+    expect(subscriptionService.markOverdue).toHaveBeenCalledWith('tenant-1');
+  });
+
+  it('NÃO busca na tabela de pagamentos de corte', async () => {
+    vi.mocked(asaasService.getPaymentStatus).mockResolvedValue({ status: 'RECEIVED' } as any);
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_RECEIVED') }), makeReply());
+
+    expect(repo.findByGatewayTransactionId).not.toHaveBeenCalled();
+  });
+
+  it('assinatura de outra conta é ignorada com 200, não com erro', async () => {
+    // Um 4xx faria o Asaas reenviar em loop eterno por algo que não é nosso.
+    vi.mocked(prismaBase.tenant.findFirst).mockResolvedValue(null as any);
+    const reply = makeReply();
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_OVERDUE') }), reply);
+
+    expect(reply.statusCode).toBe(200);
+    expect(reply.payload).toMatchObject({ ignored: true });
+    expect(subscriptionService.markOverdue).not.toHaveBeenCalled();
+  });
+
+  it('gateway fora devolve 500 para o Asaas reenviar', async () => {
+    // Engolir o erro com 200 perderia a inadimplência em definitivo.
+    vi.mocked(asaasService.getPaymentStatus).mockRejectedValue(new Error('timeout'));
+    const reply = makeReply();
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_OVERDUE') }), reply);
+
+    expect(reply.statusCode).toBe(500);
+    expect(subscriptionService.markOverdue).not.toHaveBeenCalled();
+  });
+
+  it('status intermediário não mexe na assinatura', async () => {
+    vi.mocked(asaasService.getPaymentStatus).mockResolvedValue({ status: 'PENDING' } as any);
+
+    await controller.webhookAsaas(makeReq({ body: payloadMensalidade('PAYMENT_CREATED') }), makeReply());
+
+    expect(subscriptionService.markPaid).not.toHaveBeenCalled();
+    expect(subscriptionService.markOverdue).not.toHaveBeenCalled();
+  });
+
+  it('pagamento de CORTE continua indo para o fluxo antigo', async () => {
+    // Sem `subscription` no payload, nada muda: o desvio não pode capturar
+    // pagamento de cliente final.
+    repo.findByGatewayTransactionId.mockResolvedValue(null);
+    const reply = makeReply();
+
+    await controller.webhookAsaas(
+      makeReq({ body: { event: 'PAYMENT_RECEIVED', payment: { id: 'pay-corte' } } }),
+      reply,
+    );
+
+    expect(repo.findByGatewayTransactionId).toHaveBeenCalledWith('pay-corte');
+    expect(subscriptionService.markPaid).not.toHaveBeenCalled();
   });
 });

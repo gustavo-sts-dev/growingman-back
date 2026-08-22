@@ -13,9 +13,10 @@ import { Prisma } from '@prisma/client';
 vi.mock('../../payments/services/asaas.service', () => ({
   asaasService: {
     createCustomer: vi.fn().mockResolvedValue({ id: 'cust-1' }),
-    createPixPayment: vi.fn().mockResolvedValue({ id: 'pay-1', invoiceUrl: 'u' }),
+    createSubscription: vi.fn().mockResolvedValue({ id: 'sub-1' }),
+    listSubscriptionPayments: vi.fn().mockResolvedValue([{ id: 'pay-1', invoiceUrl: 'u' }]),
     getPixQrCode: vi.fn().mockResolvedValue({ encodedImage: 'img', payload: 'p' }),
-    deletePixPayment: vi.fn().mockResolvedValue(undefined),
+    deleteSubscription: vi.fn().mockResolvedValue(undefined),
   },
 }));
 
@@ -116,7 +117,7 @@ describe('TenantService (repositório em memória)', () => {
       expect(result.payment).toBeNull();
       expect(result.trialMonths).toBe(3);
       // Não pode gerar cobrança para quem está em cortesia.
-      expect(asaasService.createPixPayment).not.toHaveBeenCalled();
+      expect(asaasService.createSubscription).not.toHaveBeenCalled();
 
       // A data gravada é ~3 meses à frente (tolerância de 1 dia).
       const gravado = repo.created?.trialEndsAt as Date;
@@ -138,7 +139,7 @@ describe('TenantService (repositório em memória)', () => {
     expect(result.trialEndsAt).toBeNull();
     expect(result.trialMonths).toBeNull();
     expect(repo.created?.trialEndsAt).toBeNull();
-    expect(asaasService.createPixPayment).toHaveBeenCalled();
+    expect(asaasService.createSubscription).toHaveBeenCalled();
   });
 
   it('onboardSaaS dispensa a cobrança quando BILLING_ENABLED está desligada', async () => {
@@ -154,7 +155,7 @@ describe('TenantService (repositório em memória)', () => {
     expect(result.payment).toBeNull();
     // O Asaas não pode ser tocado: é justamente essa dependência que o modo dispensa.
     expect(asaasService.createCustomer).not.toHaveBeenCalled();
-    expect(asaasService.createPixPayment).not.toHaveBeenCalled();
+    expect(asaasService.createSubscription).not.toHaveBeenCalled();
   });
 
   it('getSubscriptionPricing deriva a mensalidade dos profissionais ativos', async () => {

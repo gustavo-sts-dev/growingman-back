@@ -120,11 +120,30 @@ export class TenantService {
         trialEndsAt,
       });
     } catch (error) {
-      // Não mantém uma cobrança pendente se a gravação local falhar.
+      // Uma assinatura órfã é pior que uma fatura órfã: ela cobra de novo todo mês.
       if (payment) {
-        await asaasService.deletePixPayment(payment.paymentId).catch(() => undefined);
+        await asaasService.deleteSubscription(payment.subscriptionId).catch(() => undefined);
       }
       throw error;
+    }
+
+    // Gravação fora da transação de criação: os ids só existem depois que o Asaas
+    // responde, e a transação nasceu antes disso. Se este update falhar, a
+    // barbearia fica com a assinatura ativa no gateway mas sem vínculo local —
+    // por isso o id também vai para o log, que é como se reconcilia à mão.
+    if (payment) {
+      try {
+        await this.repo.update(created.tenantId, {
+          asaas_customer_id: payment.customerId,
+          asaas_subscription_id: payment.subscriptionId,
+          subscription_status: 'ACTIVE',
+        });
+      } catch (error) {
+        console.error(
+          '[Onboarding] Assinatura criada sem vínculo local. Reconciliar:',
+          { tenantId: created.tenantId, subscriptionId: payment.subscriptionId, error },
+        );
+      }
     }
 
     return {
@@ -141,7 +160,14 @@ export class TenantService {
     };
   }
 
-  /** Fatura PIX da assinatura SaaS na conta Master. */
+  /**
+   * Assinatura recorrente do SaaS na conta Master.
+   *
+   * Antes isto gerava UMA fatura avulsa: a barbearia pagava o primeiro mês e
+   * nunca mais era cobrada, e nada no sistema sabia dizer quem estava em dia.
+   * Agora cria uma assinatura mensal — o Asaas passa a emitir as cobranças
+   * sozinho e nos avisa por webhook quando vencem ou são pagas.
+   */
   private async generateSubscriptionInvoice(data: OnboardingInput) {
     const customer = await asaasService.createCustomer(
       data.adminName,
@@ -153,30 +179,42 @@ export class TenantService {
     const dueDate = new Date();
     dueDate.setDate(dueDate.getDate() + 3);
 
-    // Barbearia recém-criada ainda não tem profissional: a primeira fatura é
-    // a base. O adicional por profissional entra nas cobranças seguintes.
+    // Barbearia recém-criada ainda não tem profissional: a primeira cobrança é
+    // a base. O adicional entra via `subscriptionService.syncValue` à medida que
+    // profissionais são cadastrados.
     const pricing = calculateSubscriptionPricing(0);
 
-    const pixPayment = await asaasService.createPixPayment(
-      customer.id,
-      pricing.total,
-      dueDate,
-      `Assinatura Growingman Premium - ${data.tenantName}`,
-    );
+    const subscription = await asaasService.createSubscription({
+      customerId: customer.id,
+      value: pricing.total,
+      nextDueDate: dueDate,
+      description: `Assinatura Growingman Premium - ${data.tenantName}`,
+    });
 
     try {
-      const qrCode = await asaasService.getPixQrCode(pixPayment.id);
+      // Criar a assinatura já emite a primeira cobrança, mas a resposta não traz
+      // os dados dela. A tela de cadastro precisa do PIX agora, então busca.
+      const [firstCharge] = await asaasService.listSubscriptionPayments(subscription.id);
+      if (!firstCharge) {
+        throw new AppError("O Asaas não gerou a primeira cobrança da assinatura.", 502);
+      }
+
+      const qrCode = await asaasService.getPixQrCode(firstCharge.id);
 
       return {
-        paymentId: pixPayment.id,
-        invoiceUrl: pixPayment.invoiceUrl,
+        customerId: customer.id,
+        subscriptionId: subscription.id,
+        paymentId: firstCharge.id,
+        invoiceUrl: firstCharge.invoiceUrl,
         dueDate: dueDate.toISOString().split("T")[0],
         value: pricing.total,
         qrCodeBase64: qrCode.encodedImage,
         qrCodePayload: qrCode.payload,
       };
     } catch (error) {
-      await asaasService.deletePixPayment(pixPayment.id).catch(() => undefined);
+      // Sem os dados do PIX o cadastro não pode seguir; deixar a assinatura viva
+      // cobraria mensalmente alguém que nunca terminou de se cadastrar.
+      await asaasService.deleteSubscription(subscription.id).catch(() => undefined);
       throw error;
     }
   }

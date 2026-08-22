@@ -82,6 +82,17 @@ const envSchema = z.object({
   // header de autenticação, então a URL secreta é a única barreira possível.
   // Sem isto configurado, o endpoint responde 404 e não aceita nada.
   ZAPI_WEBHOOK_SECRET: z.string().min(24).optional(),
+  // uazapi (WhatsApp) — provedor de RESERVA. Só é acionado quando a Z-API
+  // falha ou não está configurada; ver `whatsapp.service.ts`. Um par: sem os
+  // dois preenchidos o fallback fica desligado.
+  // Ex.: UAZAPI_BASE_URL=https://<subdominio>.uazapi.com
+  UAZAPI_BASE_URL: optionalString,
+  UAZAPI_TOKEN: optionalString,
+  // Segredo no CAMINHO do webhook da uazapi. Mesma razão do da Z-API: é a
+  // barreira que não depende de nada que o provedor mande no corpo. Separado do
+  // UAZAPI_TOKEN de propósito — aquele dá direito de ENVIAR mensagem, e URL
+  // vaza fácil (log de proxy, referer). Sem isto, o endpoint responde 404.
+  UAZAPI_WEBHOOK_SECRET: z.string().min(24).optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   NODE_ENV: z
     .enum(["development", "production", "test"])
