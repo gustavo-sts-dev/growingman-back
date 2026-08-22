@@ -2,6 +2,10 @@ import 'dotenv/config';
 import { app } from './app';
 import { env } from './config/env';
 import { prismaBase } from './shared/plugins/prisma';
+import {
+  startBookingReminders,
+  stopBookingReminders,
+} from './modules/bookings/jobs/booking-reminder.job';
 
 let shuttingDown = false;
 
@@ -19,6 +23,9 @@ async function gracefulShutdown(reason: string, exitCode = 0) {
 
   try {
     await app.close();
+    // Antes do Prisma: o worker pode estar no meio de um envio que consulta o
+    // banco, e fechar a conexão embaixo dele geraria erro no shutdown.
+    await stopBookingReminders();
     await prismaBase.$disconnect();
     clearTimeout(forceExit);
     process.exit(exitCode);
@@ -43,6 +50,10 @@ async function main() {
   try {
     await app.listen({ port: env.PORT, host: '0.0.0.0' });
     app.log.info({ port: env.PORT }, 'Server listening');
+
+    // Depois do listen: se a fila não subir (Redis fora), o servidor continua
+    // atendendo. Lembrete é acessório; agendar não pode depender dele.
+    startBookingReminders(app.log);
   } catch (error) {
     app.log.fatal(error, 'Server failed to start');
     await prismaBase.$disconnect();

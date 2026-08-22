@@ -5,6 +5,7 @@ import { prisma } from "../../../shared/plugins/prisma";
 import { blockedSlotRepository } from "../repositories/blocked-slot.repository";
 import { mercadoPagoService } from "../../payments/services/mercadopago.service";
 import { checkoutService } from "./checkout.service";
+import * as reminderJob from "../jobs/booking-reminder.job";
 
 // Mock do Prisma (client estendido usado pelo service)
 // LAN-C2: create agora roda o recheck de conflito + booking.create dentro de
@@ -267,6 +268,35 @@ describe("BookingService", () => {
     // consentimento e, ao contrário dele, não é revogável isoladamente. Se fosse
     // consentimento, revogar derrubaria o próprio agendamento que o cliente pediu.
     // ─────────────────────────────────────────────────────────────────────────
+    it("agenda o lembrete de WhatsApp para o horário criado", async () => {
+      const agendar = vi
+        .spyOn(reminderJob, "scheduleBookingReminder")
+        .mockResolvedValue(undefined);
+
+      mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
+      mockedPrisma.user.findFirst
+        .mockResolvedValueOnce(mockBarber as any)
+        .mockResolvedValueOnce(null as any);
+      mockedPrisma.user.create.mockResolvedValue({ id: "customer-id" } as any);
+      mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
+      mockedPrisma.booking.create.mockResolvedValue({
+        id: "booking-id",
+        client: {},
+        items: [],
+      } as any);
+
+      await bookingService.create(TENANT_ID, validData as any);
+
+      expect(agendar).toHaveBeenCalledWith({
+        bookingId: "booking-id",
+        tenantId: TENANT_ID,
+        // O mesmo instante gravado no agendamento — 14:00 no fuso da barbearia.
+        startTime: new Date("2026-02-03T14:00:00.000-03:00"),
+      });
+
+      agendar.mockRestore();
+    });
+
     it("não registra consentimento ao criar o cliente do agendamento", async () => {
       mockedPrisma.catalogItem.findFirst.mockResolvedValue(mockService as any);
       mockedPrisma.user.findFirst
@@ -701,6 +731,50 @@ describe("BookingService", () => {
     // Antes, o valor continuava no caixa, a comissão seguia devida ao barbeiro
     // e o cliente ficava com os pontos de um corte que não aconteceu.
     // ─────────────────────────────────────────────────────────────────────────
+    it("cancelar remove o lembrete agendado", async () => {
+      // Sem isso, cancelar às 14h um corte das 15h ainda dispararia
+      // "seu horário é daqui a pouco" às 14h45.
+      const cancelar = vi
+        .spyOn(reminderJob, "cancelBookingReminder")
+        .mockResolvedValue(undefined);
+
+      mockedPrisma.booking.findFirst.mockResolvedValue(
+        bookingStartingIn(5, { status: "CONFIRMED" }) as any,
+      );
+      mockedPrisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        cancellation_policy_hours: 2,
+      } as any);
+      mockedPrisma.booking.update.mockResolvedValue({
+        id: BOOKING_ID,
+        status: "CANCELLED",
+      } as any);
+
+      await bookingService.updateStatus(BOOKING_ID, TENANT_ID, "cancelled");
+
+      expect(cancelar).toHaveBeenCalledWith(BOOKING_ID);
+      cancelar.mockRestore();
+    });
+
+    it("no-show também remove o lembrete", async () => {
+      const cancelar = vi
+        .spyOn(reminderJob, "cancelBookingReminder")
+        .mockResolvedValue(undefined);
+
+      mockedPrisma.booking.findFirst.mockResolvedValue(
+        bookingStartingIn(-1, { status: "CONFIRMED" }) as any,
+      );
+      mockedPrisma.booking.update.mockResolvedValue({
+        id: BOOKING_ID,
+        status: "NO_SHOW",
+      } as any);
+
+      await bookingService.updateStatus(BOOKING_ID, TENANT_ID, "no-show");
+
+      expect(cancelar).toHaveBeenCalledWith(BOOKING_ID);
+      cancelar.mockRestore();
+    });
+
     it("cancelar atendimento FINALIZADO estorna o que o checkout gravou", async () => {
       const estorno = vi
         .spyOn(checkoutService, "reverseFinalizedBooking")

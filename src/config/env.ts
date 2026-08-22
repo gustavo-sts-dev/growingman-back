@@ -78,6 +78,10 @@ const envSchema = z.object({
   ZAPI_INSTANCE_ID: z.string().optional(),
   ZAPI_TOKEN: z.string().optional(),
   ZAPI_CLIENT_TOKEN: z.string().optional(),
+  // Segredo no CAMINHO do webhook da Z-API. Ela não assina o payload nem manda
+  // header de autenticação, então a URL secreta é a única barreira possível.
+  // Sem isto configurado, o endpoint responde 404 e não aceita nada.
+  ZAPI_WEBHOOK_SECRET: z.string().min(24).optional(),
   GOOGLE_CLIENT_ID: z.string().optional(),
   NODE_ENV: z
     .enum(["development", "production", "test"])

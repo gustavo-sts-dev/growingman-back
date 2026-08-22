@@ -22,6 +22,7 @@ import { authPlugin } from './shared/plugins/auth';
 import { authorizationPlugin } from './shared/plugins/authorization';
 import { setupRateLimit } from './config/rate-limit';
 import { prismaBase } from './shared/plugins/prisma';
+import { zapiWebhookRoutes } from './modules/notifications/routes';
 import { jsonBodyParser } from './shared/plugins/json-body-parser';
 
 export const app = fastify({
@@ -200,5 +201,6 @@ app.register(mpOAuthRoutes, { prefix: '/api/payments/mp' });
 // caber no campo de redirect URI do painel do Mercado Pago).
 app.register(mpOAuthShortCallbackRoute);
 app.register(paymentRoutes, { prefix: '/api/webhooks' });
+app.register(zapiWebhookRoutes, { prefix: '/api/webhooks' });
 
 app.setErrorHandler(errorHandler);

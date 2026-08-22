@@ -19,6 +19,10 @@ import {
 } from "../../../shared/utils/timezone";
 import type { BusinessHours } from "../utils/availability-grid";
 import { checkoutService } from "./checkout.service";
+import {
+  scheduleBookingReminder,
+  cancelBookingReminder,
+} from "../jobs/booking-reminder.job";
 
 // V1-S6 / LAN-B5: fonte ÚNICA da noção de "ocupado" na agenda de um barbeiro num dia.
 // Um intervalo ocupado é expresso em MINUTOS DO DIA no fuso da barbearia
@@ -333,6 +337,15 @@ export class BookingService {
       },
     );
 
+    // Lembrete de WhatsApp pouco antes do horário. Fora da transação e sem
+    // await no caminho de erro (a função engole falhas): o agendamento já está
+    // gravado, e perder o lembrete não pode desfazê-lo.
+    await scheduleBookingReminder({
+      bookingId: booking.id,
+      tenantId,
+      startTime,
+    });
+
     // Reservar não cobra: o pagamento nasce somente no fechamento do atendimento.
     return { booking, payment: null };
   }
@@ -350,6 +363,13 @@ export class BookingService {
 
     const booking = await this.repo.findByIdBasic(id, tenantId);
     if (!booking) throw new AppError("Booking not found", 404);
+
+    // Qualquer status que tire o agendamento do ar dispensa o lembrete. Sem
+    // isso, cancelar às 14h um corte das 15h ainda dispararia "seu horário é
+    // daqui a pouco" às 14h45.
+    if (newStatus !== "CONFIRMED") {
+      await cancelBookingReminder(id);
+    }
 
     if (newStatus === "NO_SHOW") {
       const updated = await this.repo.markNoShow(id, booking.client_id);
