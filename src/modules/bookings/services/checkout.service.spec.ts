@@ -29,6 +29,10 @@ vi.mock('../../../shared/plugins/prisma', () => {
     cashRegister: {
       findFirst: vi.fn(),
     },
+    // Baixa e devolução de estoque dos produtos levados.
+    catalogItem: {
+      update: vi.fn(),
+    },
     transaction: {
       create: vi.fn(),
       findMany: vi.fn(),
@@ -389,5 +393,98 @@ describe('CheckoutService.reverseFinalizedBooking', () => {
 
     expect(resultado.estornado).toBe(0);
     expect(mockedPrisma.transaction.delete).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Produtos levados junto com o atendimento.
+ *
+ * O momento da baixa é a regra que importa: descontar na criação do agendamento
+ * tiraria da prateleira algo que ninguém levou (o horário pode ser cancelado), e
+ * o estoque só voltaria se alguém lembrasse de devolver.
+ */
+describe('CheckoutService — estoque de produtos', () => {
+  let service: CheckoutService;
+
+  const comProduto = {
+    ...confirmedBooking,
+    items: [
+      ...confirmedBooking.items,
+      {
+        id: 'item-produto',
+        barber_profile_id: 'barber-profile-id',
+        catalog_item_id: 'produto-1',
+        price_charged: 40,
+        commission_rate_applied: 0,
+        catalog_item: { fidelity_points_earned: 0, type: 'PRODUCT' },
+        barber_profile: { id: 'barber-profile-id' },
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    service = new CheckoutService();
+    vi.mocked(tenantStorage.getStore).mockReturnValue({ tenantId: TENANT_ID } as never);
+    vi.mocked(prisma.barberItemOverride.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.cashRegister.findFirst).mockResolvedValue(OPEN_REGISTER as never);
+    vi.mocked(prisma.booking.update).mockResolvedValue({} as never);
+  });
+
+  it('dá baixa de UMA unidade por produto ao concluir', async () => {
+    vi.mocked(prisma.booking.findUnique).mockResolvedValue(comProduto as never);
+
+    await service.finalizeBooking(BOOKING_ID, 'CASH');
+
+    expect(prisma.catalogItem.update).toHaveBeenCalledTimes(1);
+    expect(prisma.catalogItem.update).toHaveBeenCalledWith({
+      where: { id: 'produto-1' },
+      data: { stock_quantity: { decrement: 1 } },
+    });
+  });
+
+  it('NÃO mexe no estoque de serviços', async () => {
+    // Serviço não tem prateleira; decrementar criaria estoque negativo do nada.
+    vi.mocked(prisma.booking.findUnique).mockResolvedValue(confirmedBooking as never);
+
+    await service.finalizeBooking(BOOKING_ID, 'CASH');
+
+    expect(prisma.catalogItem.update).not.toHaveBeenCalled();
+  });
+
+  it('o valor do produto entra no caixa junto com o do serviço', async () => {
+    // 100 do corte + 40 do produto: um lançamento só, do total.
+    vi.mocked(prisma.booking.findUnique).mockResolvedValue({
+      ...comProduto,
+      total_amount: 140,
+    } as never);
+
+    await service.finalizeBooking(BOOKING_ID, 'CASH');
+
+    const lancamento = vi.mocked(prisma.transaction.create).mock.calls[0][0] as any;
+    expect(lancamento.data.type).toBe('INCOME');
+    expect(Number(lancamento.data.amount)).toBe(140);
+  });
+
+  it('cancelar depois de concluído devolve o produto à prateleira', async () => {
+    // Sem isto, cada conclusão-e-cancelamento sumiria com uma unidade.
+    vi.mocked(prisma.transaction.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.commissionLedger.count).mockResolvedValue(0 as never);
+    vi.mocked(prisma.bookingItem.findMany).mockResolvedValue([
+      { catalog_item_id: 'produto-1', catalog_item: { fidelity_points_earned: 0, type: 'PRODUCT' } },
+      { catalog_item_id: 'catalog-item-id', catalog_item: { fidelity_points_earned: 10, type: 'SERVICE' } },
+    ] as never);
+    vi.mocked(prisma.booking.findUnique).mockResolvedValue({
+      client_id: 'client-id',
+      client: { fidelity_points: 10 },
+    } as never);
+
+    const r = await service.reverseFinalizedBooking(BOOKING_ID);
+
+    expect(r.produtosDevolvidos).toBe(1);
+    expect(prisma.catalogItem.update).toHaveBeenCalledWith({
+      where: { id: 'produto-1' },
+      data: { stock_quantity: { increment: 1 } },
+    });
   });
 });

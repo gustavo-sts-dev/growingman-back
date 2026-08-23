@@ -28,13 +28,36 @@ export interface BookingListFilters {
   limit?: number;
 }
 
+/**
+ * Campos do cliente que podem sair do servidor.
+ *
+ * Lista EXPLÍCITA, e não `client: true`. O include booleano devolvia a linha
+ * inteira de `User` — inclusive `password_hash` — em toda listagem de agenda.
+ * Era hash bcrypt e a rota é autenticada, mas hash de senha não tem por que
+ * trafegar: basta um log de resposta, um erro capturado por serviço externo ou
+ * um XSS para virar material de ataque offline.
+ *
+ * Com select explícito, um campo sensível novo em `User` NÃO entra sozinho na
+ * resposta — que é a diferença que importa daqui para frente.
+ */
+const CLIENT_PUBLIC_SELECT = {
+  id: true,
+  name: true,
+  phone: true,
+  email: true,
+  fidelity_points: true,
+  no_show_count: true,
+  created_at: true,
+} as const;
+
 /** Include padrão de um booking "completo" (cliente + itens + serviço + barbeiro). */
 const BOOKING_FULL_INCLUDE = {
-  client: true,
+  client: { select: CLIENT_PUBLIC_SELECT },
   items: {
     include: {
       catalog_item: true,
-      barber_profile: { include: { user: true } },
+      // Mesmo motivo do cliente: `user: true` trazia o hash do barbeiro junto.
+      barber_profile: { include: { user: { select: { id: true, name: true } } } },
     },
   },
   // A agenda precisa saber se o corte já foi pago online para não pedir a forma
@@ -56,6 +79,14 @@ export interface FoundService {
   name: string;
   basePrice: Prisma.Decimal;
   durationMinutes: number;
+}
+
+/** Produto levado junto com o atendimento. */
+export interface FoundProduct {
+  id: string;
+  name: string;
+  basePrice: Prisma.Decimal;
+  stockQuantity: number;
 }
 
 export interface FoundBarber {
@@ -80,8 +111,17 @@ export interface CreateBookingParams {
   notes: string | null;
   barberProfileId: string;
   commissionRate: number;
-  /** Um item por serviço escolhido — o agendamento aceita até três. */
-  items: { serviceId: string; priceCharged: Prisma.Decimal }[];
+  /**
+   * Um item por serviço escolhido, mais um por produto levado.
+   *
+   * `commissionRate` por item porque produto não é serviço prestado: entra a 0%,
+   * enquanto o corte usa a taxa do barbeiro.
+   */
+  items: {
+    serviceId: string;
+    priceCharged: Prisma.Decimal;
+    commissionRate?: number;
+  }[];
 }
 
 /**
@@ -102,6 +142,8 @@ export interface IBookingRepository {
   findServiceById(serviceId: string, tenantId: string): Promise<FoundService | null>;
   /** Serviços de um agendamento com mais de um item. Ordem NÃO é garantida. */
   findServicesByIds(serviceIds: string[], tenantId: string): Promise<FoundService[]>;
+  /** Produtos ATIVOS do tenant. O estoque volta junto: quem valida é o serviço. */
+  findProductsByIds(productIds: string[], tenantId: string): Promise<FoundProduct[]>;
   findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null>;
   findClientById(clientId: string, tenantId: string): Promise<FoundClient | null>;
   findClientByPhone(phone: string, tenantId: string): Promise<FoundClient | null>;
@@ -214,6 +256,25 @@ export class PrismaBookingRepository implements IBookingRepository {
       basePrice: s.base_price,
       durationMinutes: s.duration_minutes || 30,
     };
+  }
+
+  async findProductsByIds(productIds: string[], tenantId: string): Promise<FoundProduct[]> {
+    if (productIds.length === 0) return [];
+
+    const rows = await prisma.catalogItem.findMany({
+      // `type: 'PRODUCT'` no WHERE, e não só o id: sem isso, mandar o id de um
+      // SERVIÇO em `productIds` o venderia como produto — sem reservar horário,
+      // sem comissão e descontando de um estoque que serviço nem tem.
+      where: { id: { in: productIds }, tenant_id: tenantId, type: 'PRODUCT', is_active: true },
+      select: { id: true, name: true, base_price: true, stock_quantity: true },
+    });
+
+    return rows.map((p) => ({
+      id: p.id,
+      name: p.name,
+      basePrice: p.base_price,
+      stockQuantity: p.stock_quantity,
+    }));
   }
 
   async findServicesByIds(serviceIds: string[], tenantId: string): Promise<FoundService[]> {
@@ -362,7 +423,8 @@ export class PrismaBookingRepository implements IBookingRepository {
           },
         },
       },
-      include: { booking: { include: { client: true } } },
+      // Só o nome: esta consulta existe para rótulo de ocupação na grade.
+      include: { booking: { include: { client: { select: { name: true } } } } },
     });
 
     return items.map((item) => ({
@@ -399,7 +461,9 @@ export class PrismaBookingRepository implements IBookingRepository {
               catalog_item_id: item.serviceId,
               barber_profile_id: params.barberProfileId,
               price_charged: item.priceCharged,
-              commission_rate_applied: params.commissionRate,
+              // `??` e não `||`: produto vem com 0, que é falsy — com `||` ele
+              // silenciosamente herdaria a comissão cheia do barbeiro.
+              commission_rate_applied: item.commissionRate ?? params.commissionRate,
             })),
           },
         },

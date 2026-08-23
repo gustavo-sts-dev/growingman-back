@@ -18,6 +18,8 @@ vi.mock("../../../shared/plugins/prisma", () => {
       findFirst: vi.fn(),
       // findServicesByIds: o create passou a buscar N serviços de uma vez.
       findMany: vi.fn(),
+      // Baixa de estoque de produto (feita no checkout, nunca aqui).
+      update: vi.fn(),
     },
     user: {
       findFirst: vi.fn(),
@@ -655,6 +657,125 @@ describe("BookingService", () => {
       mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
       mockedPrisma.booking.create.mockResolvedValue(mockCreatedBooking as any);
     }
+
+    /**
+     * `catalogItem.findMany` serve a DUAS consultas (serviços e produtos), e o
+     * que as separa é o `type` no where. Responder por tipo é o que torna
+     * possível afirmar que um id de serviço mandado como produto é recusado.
+     */
+    function primeComProdutos(produtos: any[]) {
+      mockedPrisma.catalogItem.findMany.mockImplementation(((args: any) =>
+        Promise.resolve(
+          args?.where?.type === 'PRODUCT' ? produtos : [mockService],
+        )) as any);
+      mockedPrisma.user.findFirst
+        .mockResolvedValueOnce(mockBarber as any)
+        .mockResolvedValueOnce(mockCustomerWithEmail as any);
+      mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
+      mockedPrisma.booking.create.mockResolvedValue(mockCreatedBooking as any);
+    }
+
+    const produtoEmEstoque = {
+      id: "produto-1",
+      tenant_id: TENANT_ID,
+      type: "PRODUCT",
+      name: "Pomada",
+      base_price: 40,
+      stock_quantity: 3,
+    };
+
+    describe("produtos levados junto", () => {
+      it("soma o preço do produto ao total do agendamento", async () => {
+        primeComProdutos([produtoEmEstoque]);
+
+        await bookingService.create(TENANT_ID, {
+          ...validData,
+          productIds: ["produto-1"],
+        } as any);
+
+        // 50 do corte + 40 da pomada.
+        const data = (mockedPrisma.booking.create as any).mock.calls[0][0].data;
+        expect(Number(data.total_amount)).toBe(90);
+      });
+
+      it("produto entra como item com comissão ZERO", async () => {
+        // Venda de balcão não é serviço prestado; comissionar por engano criaria
+        // um passivo com o barbeiro que o dono nunca combinou.
+        primeComProdutos([produtoEmEstoque]);
+
+        await bookingService.create(TENANT_ID, {
+          ...validData,
+          productIds: ["produto-1"],
+        } as any);
+
+        const itens = (mockedPrisma.booking.create as any).mock.calls[0][0].data
+          .items.create;
+        const doProduto = itens.find((i: any) => i.catalog_item_id === "produto-1");
+        const doServico = itens.find((i: any) => i.catalog_item_id === "service-id");
+
+        expect(Number(doProduto.commission_rate_applied)).toBe(0);
+        // E o serviço segue com a taxa do barbeiro.
+        expect(Number(doServico.commission_rate_applied)).toBeGreaterThan(0);
+      });
+
+      it("recusa produto que não existe neste tenant", async () => {
+        primeComProdutos([]);
+
+        await expect(
+          bookingService.create(TENANT_ID, {
+            ...validData,
+            productIds: ["nao-existe"],
+          } as any),
+        ).rejects.toThrow(/Produto não encontrado/i);
+      });
+
+      it("recusa id de SERVIÇO mandado como produto", async () => {
+        // Sem o filtro por tipo, um serviço seria vendido como produto: sem
+        // reservar horário e descontando de um estoque que ele nem tem.
+        primeComProdutos([]);
+
+        await expect(
+          bookingService.create(TENANT_ID, {
+            ...validData,
+            productIds: ["service-id"],
+          } as any),
+        ).rejects.toThrow(/Produto não encontrado/i);
+      });
+
+      it("recusa produto sem estoque", async () => {
+        primeComProdutos([{ ...produtoEmEstoque, stock_quantity: 0 }]);
+
+        await expect(
+          bookingService.create(TENANT_ID, {
+            ...validData,
+            productIds: ["produto-1"],
+          } as any),
+        ).rejects.toThrow(/sem estoque/i);
+      });
+
+      it("NÃO desconta estoque no agendamento", async () => {
+        // A baixa é no checkout: reservar item para horário que pode ser
+        // cancelado tiraria da prateleira algo que ninguém levou.
+        primeComProdutos([produtoEmEstoque]);
+
+        await bookingService.create(TENANT_ID, {
+          ...validData,
+          productIds: ["produto-1"],
+        } as any);
+
+        expect(mockedPrisma.catalogItem.update).not.toHaveBeenCalled();
+      });
+
+      it("sem produtos, nada muda", async () => {
+        primeComProdutos([]);
+
+        await bookingService.create(TENANT_ID, validData as any);
+
+        const data = (mockedPrisma.booking.create as any).mock.calls[0][0].data;
+        expect(Number(data.total_amount)).toBe(50);
+        expect(data.items.create).toHaveLength(1);
+      });
+    });
 
     it("should never create payment during booking, even if a legacy client sends payNow", async () => {
       primeSuccessfulCreate();

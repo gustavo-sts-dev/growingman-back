@@ -135,6 +135,20 @@ export class CheckoutService {
         }
       }
 
+      // c2) Baixa do estoque dos PRODUTOS levados.
+      //
+      // Aqui, e não na criação do agendamento: reservar item para um horário que
+      // pode ser cancelado tiraria da prateleira algo que ninguém levou, e o
+      // estoque só voltaria se alguém lembrasse de devolver. Na conclusão, o
+      // cliente está com o produto na mão.
+      const produtos = booking.items.filter((i) => i.catalog_item?.type === 'PRODUCT');
+      for (const item of produtos) {
+        await tx.catalogItem.update({
+          where: { id: item.catalog_item_id },
+          data: { stock_quantity: { decrement: 1 } },
+        });
+      }
+
       // d) Atualiza os pontos de fidelidade do cliente
       if (booking.client_id && pointsEarned > 0) {
         await tx.user.update({
@@ -261,8 +275,22 @@ export class CheckoutService {
       // Pontos: recalcula dos mesmos itens que os concederam no checkout.
       const itens = await tx.bookingItem.findMany({
         where: { booking_id: bookingId },
-        select: { catalog_item: { select: { fidelity_points_earned: true } } },
+        select: {
+          catalog_item_id: true,
+          catalog_item: { select: { fidelity_points_earned: true, type: true } },
+        },
       });
+
+      // Estoque volta para a prateleira: o checkout deu baixa, e o atendimento
+      // cancelado significa que o produto não saiu. Sem isto, cada
+      // conclusão-e-cancelamento sumiria com uma unidade do inventário.
+      const produtosDevolvidos = itens.filter((i) => i.catalog_item?.type === 'PRODUCT');
+      for (const item of produtosDevolvidos) {
+        await tx.catalogItem.update({
+          where: { id: item.catalog_item_id },
+          data: { stock_quantity: { increment: 1 } },
+        });
+      }
       const pontos = itens.reduce(
         (total, item) => total + (item.catalog_item?.fidelity_points_earned ?? 0),
         0,
@@ -283,7 +311,12 @@ export class CheckoutService {
         });
       }
 
-      return { estornado, pontosRevertidos: pontos, comissoesPagasMantidas: comissoesPagas };
+      return {
+        estornado,
+        pontosRevertidos: pontos,
+        comissoesPagasMantidas: comissoesPagas,
+        produtosDevolvidos: produtosDevolvidos.length,
+      };
     });
   }
 }

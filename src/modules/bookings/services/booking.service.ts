@@ -255,8 +255,11 @@ export class BookingService {
     // já cadastrado) ou telefone (página pública — o telefone é a identidade).
     const serviceIds = normalizeServiceIds(data);
 
-    const [services, barber, existingClient] = await Promise.all([
+    const productIds = data.productIds ?? [];
+
+    const [services, produtos, barber, existingClient] = await Promise.all([
       this.repo.findServicesByIds(serviceIds, tenantId),
+      this.repo.findProductsByIds(productIds, tenantId),
       this.repo.findBarberById(data.barberId, tenantId),
       data.clientId
         ? this.repo.findClientById(data.clientId, tenantId)
@@ -270,6 +273,20 @@ export class BookingService {
       throw new AppError("Service not found", 404);
     }
     if (!barber) throw new AppError("Barber not found", 404);
+
+    // Mesma checagem por CONTAGEM dos serviços: id que não é produto ativo deste
+    // tenant simplesmente não volta da consulta, e seguir sem ele cobraria a menos.
+    if (produtos.length !== productIds.length) {
+      throw new AppError("Produto não encontrado ou indisponível.", 404);
+    }
+
+    // Estoque conferido no momento do agendamento, mas só descontado na
+    // conclusão — ver `checkoutService`. Aqui a checagem evita prometer ao
+    // cliente algo que a prateleira já não tem.
+    const semEstoque = produtos.find((p) => p.stockQuantity < 1);
+    if (semEstoque) {
+      throw new AppError(`"${semEstoque.name}" está sem estoque.`, 409);
+    }
 
     // Painel: o cliente escolhido na lista tem que existir de verdade neste tenant.
     if (data.clientId && !existingClient) {
@@ -374,17 +391,29 @@ export class BookingService {
         clientId: client.id,
         startTime,
         endTime,
-        totalAmount: services.reduce(
-          (soma, s) => soma.add(s.basePrice),
+        // Produtos entram no total: é o valor que o cliente viu e o que o
+        // checkout vai lançar no caixa.
+        totalAmount: [...services, ...produtos].reduce(
+          (soma, i) => soma.add(i.basePrice),
           new Prisma.Decimal(0),
         ),
         notes: data.notes || null,
         barberProfileId: barber.barberProfileId,
         commissionRate: barber.defaultCommissionRate,
-        items: services.map((s) => ({
-          serviceId: s.id,
-          priceCharged: s.basePrice,
-        })),
+        items: [
+          ...services.map((s) => ({
+            serviceId: s.id,
+            priceCharged: s.basePrice,
+          })),
+          // Produto é venda de balcão, não serviço prestado: entra a 0% de
+          // comissão. Se a barbearia quiser comissionar venda, isso vira
+          // configuração — não dá para adivinhar e criar um passivo sozinho.
+          ...produtos.map((p) => ({
+            serviceId: p.id,
+            priceCharged: p.basePrice,
+            commissionRate: 0,
+          })),
+        ],
       },
       async (tx) => {
         assertFree(

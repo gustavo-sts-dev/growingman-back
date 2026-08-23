@@ -13,6 +13,14 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const MAX_SERVICES_PER_BOOKING = 3;
 
 /**
+ * Teto de produtos levados junto com o atendimento.
+ *
+ * Não é uma loja: é a prateleira do balcão. Sem teto, um POST forjado poderia
+ * pedir mil itens e a validação de estoque viraria mil consultas.
+ */
+export const MAX_PRODUCTS_PER_BOOKING = 5;
+
+/**
  * Unifica `serviceId` (legado, um só) e `serviceIds` (atual, até três) num
  * array. Duplicatas são removidas: pedir o mesmo corte duas vezes é engano de
  * clique, e cobrar em dobro por isso seria pior que ignorar.
@@ -67,6 +75,16 @@ export const createBookingSchema = z
     date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data deve estar em AAAA-MM-DD'),
     time: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
     notes: z.string().max(500).optional(),
+    /**
+     * Produtos que o cliente leva junto. Cada id entra uma vez — quantidade por
+     * item não existe nesta tela, e aceitar duplicata aqui cobraria duas vezes
+     * sem que o cliente tivesse pedido duas.
+     */
+    productIds: z
+      .array(z.string().uuid())
+      .max(MAX_PRODUCTS_PER_BOOKING, `Escolha no máximo ${MAX_PRODUCTS_PER_BOOKING} produtos.`)
+      .optional()
+      .transform((ids) => (ids ? [...new Set(ids)] : undefined)),
   })
   .superRefine((data, ctx) => {
     // Pelo menos um serviço, venha ele do campo novo ou do legado.
