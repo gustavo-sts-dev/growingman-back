@@ -47,6 +47,11 @@ class InMemoryServiceRepository implements IServiceRepository {
         (!filters.name || s.name.toLowerCase().includes(filters.name.toLowerCase())),
     );
   }
+  async findActiveProducts(tenantId: string): Promise<CatalogItem[]> {
+    return this.items.filter(
+      (i) => i.tenant_id === tenantId && i.type === 'PRODUCT' && i.is_active,
+    );
+  }
   async findById(id: string, tenantId: string): Promise<CatalogItem | null> {
     return this.items.find((s) => s.id === id && s.tenant_id === tenantId) ?? null;
   }
@@ -155,5 +160,86 @@ describe('ServiceService (com repositório em memória — sem Prisma)', () => {
     await expect(
       service.update(barba.id, 'tenant-1', { name: 'Corte' } as any),
     ).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
+
+describe('getPublicProducts (vitrine da página pública)', () => {
+  let repo: InMemoryServiceRepository;
+  let service: ServiceService;
+
+  beforeEach(() => {
+    repo = new InMemoryServiceRepository();
+    service = new ServiceService(repo);
+  });
+
+  /** Insere direto em `items`: interessa o filtro do serviço, não o do repositório. */
+  const item = (over: Partial<CatalogItem>) => {
+    repo.items.push({
+      id: `i-${repo.items.length}`,
+      tenant_id: 't1',
+      type: 'PRODUCT',
+      category: 'OUTROS',
+      name: 'Item',
+      description: null,
+      image_url: null,
+      base_price: new Prisma.Decimal(0),
+      duration_minutes: 0,
+      fidelity_points_earned: 0,
+      stock_quantity: 0,
+      is_active: true,
+      created_at: new Date(),
+      ...over,
+    } as CatalogItem);
+  };
+  const produto = item;
+
+  it('devolve só produtos, nunca serviços', async () => {
+    produto({ id: 'p1', name: 'Pomada', stock_quantity: 5 });
+    item({ id: 's1', type: 'SERVICE', name: 'Corte' });
+
+    const r = await service.getPublicProducts('t1');
+
+    expect(r.map((x) => x.id)).toEqual(['p1']);
+  });
+
+  it('esconde produto sem estoque', async () => {
+    // Anunciar o que acabou só gera a conversa "não temos mais" no balcão.
+    produto({ id: 'tem', name: 'Óleo', stock_quantity: 2 });
+    produto({ id: 'zerado', name: 'Cera', stock_quantity: 0 });
+
+    const r = await service.getPublicProducts('t1');
+
+    expect(r.map((x) => x.id)).toEqual(['tem']);
+  });
+
+  it('NÃO expõe a quantidade em estoque', async () => {
+    // Quantidade é informação de operação, não de vitrine.
+    produto({ id: 'p1', name: 'Pomada', stock_quantity: 7 });
+
+    const [r] = await service.getPublicProducts('t1');
+
+    expect(r).not.toHaveProperty('stock_quantity');
+    expect(Object.keys(r).sort()).toEqual(
+      ['description', 'id', 'imageUrl', 'name', 'price'].sort(),
+    );
+  });
+
+  it('não vaza produto de outra barbearia', async () => {
+    produto({ id: 'meu', name: 'Pomada', stock_quantity: 3 });
+    produto({ id: 'alheio', name: 'Outro', stock_quantity: 3, tenant_id: 't2' });
+
+    const r = await service.getPublicProducts('t1');
+
+    expect(r.map((x) => x.id)).toEqual(['meu']);
+  });
+
+  it('preço vem como número, não Decimal', async () => {
+    // O JSON da rota pública precisa de número; Decimal serializa como string.
+    produto({ id: 'p1', name: 'Pomada', stock_quantity: 1, base_price: new Prisma.Decimal(39.9) });
+
+    const [r] = await service.getPublicProducts('t1');
+
+    expect(typeof r.price).toBe('number');
+    expect(r.price).toBe(39.9);
   });
 });

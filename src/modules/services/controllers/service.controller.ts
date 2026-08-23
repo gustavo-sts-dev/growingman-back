@@ -20,6 +20,15 @@ export class ServiceController {
     return reply.send(services);
   }
 
+  /** Vitrine de produtos da página pública de agendamento. */
+  async getProducts(req: FastifyRequest<{ Querystring: { tenantId?: string } }>, reply: FastifyReply) {
+    const tenantId = resolveOptionalTenantId(req, req.query.tenantId);
+    if (!tenantId) {
+      throw new AppError('Tenant ID é obrigatório', 400);
+    }
+    return reply.send(await serviceService.getPublicProducts(tenantId));
+  }
+
   async getById(req: FastifyRequest<{ Params: { serviceId: string }; Querystring: { tenantId?: string } }>, reply: FastifyReply) {
     const { serviceId } = req.params;
     const tenantId = resolveOptionalTenantId(req, req.query.tenantId);

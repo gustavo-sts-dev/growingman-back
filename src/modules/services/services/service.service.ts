@@ -38,6 +38,27 @@ export class ServiceService {
     return this.repo.findMany(tenantId, normalized);
   }
 
+  /**
+   * Produtos à venda, para a vitrine da página pública.
+   *
+   * Sem estoque não entra: anunciar o que acabou só gera a conversa "não temos
+   * mais" no balcão. O estoque em si NÃO é devolvido — quantidade disponível é
+   * informação de operação, não de vitrine.
+   */
+  async getPublicProducts(tenantId: string) {
+    const produtos = await this.repo.findActiveProducts(tenantId);
+
+    return produtos
+      .filter((p) => p.stock_quantity > 0)
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        imageUrl: p.image_url,
+        price: Number(p.base_price),
+      }));
+  }
+
   async getById(id: string, tenantId: string): Promise<CatalogItem> {
     const service = await this.repo.findById(id, tenantId);
     if (!service) throw new AppError('Serviço não encontrado', 404);

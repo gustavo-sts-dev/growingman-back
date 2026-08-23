@@ -12,6 +12,15 @@ export async function serviceRoutes(app: FastifyInstance) {
     },
   }, serviceController.getAll);
 
+  // ANTES da rota paramétrica: o find-my-way dá prioridade a rota estática, mas
+  // deixar as duas na ordem de leitura evita dúvida de quem vier depois.
+  app.get('/products', {
+    schema: {
+      tags: ['Services'],
+      summary: 'List products for sale (public storefront)',
+    },
+  }, serviceController.getProducts);
+
   app.get('/:serviceId', {
     schema: {
       tags: ['Services'],

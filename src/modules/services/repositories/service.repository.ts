@@ -51,6 +51,8 @@ export interface UpdateServiceData {
 export interface IServiceRepository {
   findMany(tenantId: string, filters: ServiceListFilters): Promise<CatalogItem[]>;
   findById(id: string, tenantId: string): Promise<CatalogItem | null>;
+  /** Produtos ATIVOS à venda no balcão. Alimenta a vitrine da página pública. */
+  findActiveProducts(tenantId: string): Promise<CatalogItem[]>;
   /** Busca por nome exato no tenant, opcionalmente excluindo um id (para update). */
   findByName(tenantId: string, name: string, excludeId?: string): Promise<CatalogItem | null>;
   create(data: CreateServiceData): Promise<CatalogItem>;
@@ -85,6 +87,13 @@ export class PrismaServiceRepository implements IServiceRepository {
   async findById(id: string, tenantId: string): Promise<CatalogItem | null> {
     return prisma.catalogItem.findFirst({
       where: { id, tenant_id: tenantId, type: 'SERVICE' },
+    });
+  }
+
+  async findActiveProducts(tenantId: string): Promise<CatalogItem[]> {
+    return prisma.catalogItem.findMany({
+      where: { tenant_id: tenantId, type: 'PRODUCT', is_active: true },
+      orderBy: { name: 'asc' },
     });
   }
 
