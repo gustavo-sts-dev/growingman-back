@@ -380,6 +380,10 @@ model BookingItem {
   commissions    CommissionLedger[]
 
   @@index([booking_id])
+  // A página de análise corta receita por profissional e por serviço. Sem estes
+  // dois, cada corte varria a tabela inteira de itens da barbearia.
+  @@index([tenant_id, barber_profile_id])
+  @@index([tenant_id, catalog_item_id])
 }
 
 model Payment {

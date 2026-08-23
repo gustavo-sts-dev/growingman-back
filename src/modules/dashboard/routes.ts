@@ -20,6 +20,16 @@ export async function dashboardRoutes(app: FastifyInstance) {
     }
   }, dashboardController.getRevenueSeries as any);
 
+  // Só TENANT_ADMIN: a tela compara profissionais entre si.
+  app.get('/analytics', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Dashboard'],
+      summary: 'Analytics detalhado com filtros de período, profissional e serviço',
+      security: [{ bearerAuth: [] }]
+    }
+  }, dashboardController.getAnalytics as any);
+
   app.get('/my-stats', {
     onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN', 'BARBER'])],
     schema: {

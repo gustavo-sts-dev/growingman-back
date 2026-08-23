@@ -1,3 +1,4 @@
+import { BookingStatus } from '@prisma/client';
 import { prisma } from '../../../shared/plugins/prisma';
 
 /** Janela temporal [start, end] já resolvida no fuso correto pela camada de serviço. */
@@ -10,7 +11,23 @@ export interface DateWindow {
 export interface SeriesBooking {
   start_time: Date;
   total_amount: number;
+  /**
+   * Vem junto porque o gráfico mostra DUAS coisas com recortes diferentes: a
+   * barra de faturamento conta só o que foi concluído, enquanto a contagem de
+   * agendamentos inclui os confirmados. Filtrar na consulta serviria a um e
+   * estragaria o outro.
+   */
+  status: BookingStatus;
 }
+
+/**
+ * O que conta como RECEITA.
+ *
+ * Só `COMPLETED`. Um agendamento CONFIRMED é uma promessa: o corte ainda não
+ * aconteceu e o dinheiro ainda não entrou. Somá-lo inflava o faturamento com
+ * receita futura — e o número caía sozinho quando o cliente não aparecia.
+ */
+const RECEITA_STATUS: BookingStatus = 'COMPLETED';
 
 /**
  * ABSTRAÇÃO de acesso a dados do DASHBOARD (DIP). Só consultas agregadas; a
@@ -45,7 +62,7 @@ export class PrismaDashboardRepository implements IDashboardRepository {
       where: {
         tenant_id: tenantId,
         start_time: { gte: window.start, lte: window.end },
-        status: { in: ['CONFIRMED', 'COMPLETED'] },
+        status: RECEITA_STATUS,
         ...byBarber(barberId),
       },
     });
@@ -70,9 +87,13 @@ export class PrismaDashboardRepository implements IDashboardRepository {
         status: { in: ['CONFIRMED', 'COMPLETED'] },
         ...byBarber(barberId),
       },
-      select: { start_time: true, total_amount: true },
+      select: { start_time: true, total_amount: true, status: true },
     });
-    return rows.map((r) => ({ start_time: r.start_time, total_amount: Number(r.total_amount || 0) }));
+    return rows.map((r) => ({
+      start_time: r.start_time,
+      total_amount: Number(r.total_amount || 0),
+      status: r.status,
+    }));
   }
 }
 

@@ -53,9 +53,17 @@ export class DashboardService {
     for (const b of bookings) {
       const key = getBrazilianYMD(b.start_time);
       const bucket = buckets[key];
-      if (bucket) {
+      if (!bucket) continue;
+
+      // A contagem inclui o que está na agenda; o faturamento, não.
+      //
+      // Um agendamento CONFIRMED é uma promessa: o corte ainda não aconteceu e o
+      // dinheiro não entrou. Antes ele entrava na barra de receita, o que inflava
+      // o faturamento com dinheiro futuro — e fazia o valor do dia CAIR sozinho
+      // quando o cliente não aparecia e o agendamento virava NO_SHOW.
+      bucket.bookings += 1;
+      if (b.status === 'COMPLETED') {
         bucket.revenue += b.total_amount;
-        bucket.bookings += 1;
       }
     }
 
