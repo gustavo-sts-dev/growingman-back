@@ -8,6 +8,10 @@ import {
   CreateTenantWithAdminParams,
 } from '../repositories/tenant.repository';
 import { Prisma } from '@prisma/client';
+import {
+  SUBSCRIPTION_BASE_PRICE,
+  SUBSCRIPTION_PRICE_PER_BARBER,
+} from '../subscription-pricing';
 
 // Asaas é chamado no onboarding; mockamos para não tocar rede.
 // O programa de indicação é outra unidade e fala com o banco direto; aqui
@@ -183,7 +187,7 @@ describe('TenantService (repositório em memória)', () => {
     repo.activeBarbers = 4;
     await expect(service.getSubscriptionPricing('t1')).resolves.toMatchObject({
       activeBarbers: 4,
-      total: 170, // 110 de base + 4 x 15
+      total: SUBSCRIPTION_BASE_PRICE + SUBSCRIPTION_PRICE_PER_BARBER * 4,
     });
   });
 

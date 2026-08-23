@@ -10,7 +10,7 @@ import { applyReferralDiscount } from './referral-policy';
  */
 
 /** Mensalidade mínima, já com uma barbearia sem nenhum profissional cadastrado. */
-export const SUBSCRIPTION_BASE_PRICE = 110.0;
+export const SUBSCRIPTION_BASE_PRICE = 70.0;
 
 /** Acréscimo por profissional ativo. */
 export const SUBSCRIPTION_PRICE_PER_BARBER = 15.0;

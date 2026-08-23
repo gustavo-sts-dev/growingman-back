@@ -3,6 +3,13 @@ import { SubscriptionService, GRACE_DAYS } from './subscription.service';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { asaasService } from '../../payments/services/asaas.service';
 import { referralService } from './referral.service';
+import {
+  SUBSCRIPTION_BASE_PRICE as BASE,
+  SUBSCRIPTION_PRICE_PER_BARBER as POR_BARBEIRO,
+} from '../subscription-pricing';
+
+/** Derivado das constantes: mudar o preço não deve quebrar teste de fluxo. */
+const bruto = (barbeiros: number) => BASE + POR_BARBEIRO * barbeiros;
 
 vi.mock('../../../shared/plugins/prisma', () => ({
   prismaBase: {
@@ -79,9 +86,8 @@ describe('SubscriptionService', () => {
       const r = await service.createForTenant(params);
 
       expect(r).toEqual({ subscriptionId: 'sub_1' });
-      // 110 de base + 15 x 2 profissionais.
       expect(asaas.createSubscription).toHaveBeenCalledWith(
-        expect.objectContaining({ customerId: 'cus_1', value: 140 }),
+        expect.objectContaining({ customerId: 'cus_1', value: bruto(2) }),
       );
       expect(prisma.tenant.update).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -123,8 +129,7 @@ describe('SubscriptionService', () => {
 
       await service.syncValue(TENANT_ID);
 
-      // 110 + 15 x 4 = 170.
-      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith('sub_1', 170);
+      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith('sub_1', bruto(4));
     });
 
     it('falha do gateway NÃO derruba a operação que a originou', async () => {
@@ -155,8 +160,11 @@ describe('SubscriptionService', () => {
 
       await service.syncValue(TENANT_ID);
 
-      // 110 + 15 x 6 = 200; menos 20% = 160.
-      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith('sub_1', 160);
+      // Dois descontos de 10% sobre o bruto.
+      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith(
+        'sub_1',
+        Number((bruto(6) * 0.8).toFixed(2)),
+      );
     });
 
     it('cinco indicações levam a mensalidade à metade', async () => {
@@ -166,7 +174,11 @@ describe('SubscriptionService', () => {
 
       await service.syncValue(TENANT_ID);
 
-      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith('sub_1', 100);
+      // Teto do programa: cinco descontos de 10% = metade.
+      expect(asaas.updateSubscriptionValue).toHaveBeenCalledWith(
+        'sub_1',
+        Number((bruto(6) * 0.5).toFixed(2)),
+      );
     });
   });
 
