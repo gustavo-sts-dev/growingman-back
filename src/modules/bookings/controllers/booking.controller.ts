@@ -19,23 +19,28 @@ import {
   verifiedSessionPayload,
 } from "../../../shared/utils/resolve-tenant";
 import {
+  getBrazilianDayOfWeek,
   getBrazilianTimeParts,
   getBrazilianYMD,
 } from "../../../shared/utils/timezone";
 import {
   generateDaySlots,
-  type BusinessHours,
+  hoursForWeekday,
+  type TenantSchedule,
 } from "../utils/availability-grid";
 
 // Expediente-padrão (fallback) — reproduz a grade histórica: 08:00–18:00, almoço
 // 12:00–13:00, slots de 30min. Usado só se o tenant do barbeiro não for resolvido
 // (rota pública). Espelha os defaults do schema Prisma (Tenant.opening_time etc.).
-const DEFAULT_BUSINESS_HOURS: BusinessHours = {
+const DEFAULT_BUSINESS_HOURS: TenantSchedule = {
   opening_time: '08:00',
   closing_time: '18:00',
   lunch_start: '12:00',
   lunch_end: '13:00',
   slot_interval_minutes: 30,
+  // Os sete dias, como o default do schema: o fallback não pode fechar a agenda
+  // de quem ele nem conseguiu identificar.
+  open_weekdays: [0, 1, 2, 3, 4, 5, 6],
 };
 
 export class BookingController {
@@ -196,7 +201,21 @@ export class BookingController {
     // se o tenant não resolver). A duração do serviço NÃO entra aqui de propósito —
     // a grade usa o passo do intervalo; o filtro por duração acontece na checagem
     // de sobreposição abaixo (mesma semântica da versão anterior).
-    const allSlots = generateDaySlots(businessHours ?? DEFAULT_BUSINESS_HOURS);
+    // Expediente do DIA pedido: a barbearia pode não abrir nesse dia da semana,
+    // ou ter horário próprio de sábado. O dia da semana sai do fuso da barbearia,
+    // não do fuso do servidor.
+    const diaDaSemana = getBrazilianDayOfWeek(dayAnchor);
+    const expedienteDoDia = hoursForWeekday(
+      businessHours ?? DEFAULT_BUSINESS_HOURS,
+      diaDaSemana,
+    );
+
+    // Fechado nesse dia: nenhum horário a oferecer.
+    if (!expedienteDoDia) {
+      return reply.send({ availableSlots: [] });
+    }
+
+    const allSlots = generateDaySlots(expedienteDoDia);
 
     // LAN-B5 (bug corrigido): a DURAÇÃO do serviço importa. Um slot só está disponível
     // se [slot, slot+duração) não sobrepõe NENHUM booking/bloqueio — antes comparava só

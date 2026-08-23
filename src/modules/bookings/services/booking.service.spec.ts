@@ -676,7 +676,15 @@ describe("BookingService", () => {
       const result = await bookingService.create(TENANT_ID, validData as any);
 
       expect(result.payment).toBeNull();
-      expect(mockedPrisma.tenant.findUnique).not.toHaveBeenCalled();
+      // Antes isto era `tenant.findUnique` nunca chamado, usado como prova de
+      // que as credenciais do Mercado Pago não foram buscadas. O create passou a
+      // ler o expediente do tenant pela mesma função, então o proxy deixou de
+      // valer — a afirmação agora é sobre o que realmente importa: nenhuma
+      // leitura de credencial.
+      const leuCredencial = (mockedPrisma.tenant.findUnique as any).mock.calls.some(
+        (c: any[]) => c[0]?.select?.mp_access_token,
+      );
+      expect(leuCredencial).toBe(false);
       expect(mockedMercadoPago.createPixPayment).not.toHaveBeenCalled();
       expect(mockedPrisma.payment.create).not.toHaveBeenCalled();
     });

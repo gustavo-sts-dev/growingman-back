@@ -60,6 +60,15 @@ const TENANT_DEFINED_FIELDS = [
   "lunch_start",
   "lunch_end",
   "slot_interval_minutes",
+  // Dias de funcionamento e expediente próprio de sábado. Ficam na lista de
+  // DEFINIDOS, e não na de truthy: `null` é valor legítimo nos campos de sábado
+  // ("volta a seguir o expediente geral") e a lista truthy o descartaria — a
+  // tela salvaria e nada mudaria.
+  "open_weekdays",
+  "saturday_opening_time",
+  "saturday_closing_time",
+  "saturday_lunch_start",
+  "saturday_lunch_end",
 ] as const;
 
 const BCRYPT_SALT_ROUNDS = 10;

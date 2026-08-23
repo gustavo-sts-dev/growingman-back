@@ -15,6 +15,13 @@ export const PUBLIC_TENANT_SELECT = {
   site_layout: true,
   opening_time: true, closing_time: true, lunch_start: true, lunch_end: true,
   slot_interval_minutes: true,
+  // Dias de funcionamento e sábado próprio. No select PÚBLICO junto com o resto
+  // do expediente: horário de funcionamento é informação que a barbearia quer
+  // que o cliente veja, e sem eles a página não tem como avisar que domingo está
+  // fechado antes de o cliente escolher a data.
+  open_weekdays: true,
+  saturday_opening_time: true, saturday_closing_time: true,
+  saturday_lunch_start: true, saturday_lunch_end: true,
   // LGPD Art. 9º: o titular tem que ser informado no momento da coleta. Estes
   // dois ficavam só no select do DONO, então o painel deixava preencher a
   // política e a página pública nunca recebia o valor — o aviso era impossível

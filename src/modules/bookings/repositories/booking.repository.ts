@@ -3,7 +3,7 @@ import { prisma, ExtendedPrismaClient } from '../../../shared/plugins/prisma';
 import { getBrazilianDayStart, getBrazilianDayEnd } from '../../../shared/utils/timezone';
 import { mercadoPagoOAuthService } from '../../payments/services/mercadopago-oauth.service';
 import { encrypt, decrypt } from '../../../shared/utils/crypto';
-import type { BusinessHours } from '../utils/availability-grid';
+import type { TenantSchedule } from '../utils/availability-grid';
 
 /**
  * Por quanto tempo uma reserva não paga (PENDING_PAYMENT) segura o horário.
@@ -111,7 +111,8 @@ export interface IBookingRepository {
 
   getServiceDurationById(serviceId: string, tenantId?: string): Promise<number | null>;
   getBarberProfileIdByUser(barberUserId: string, tenantId?: string): Promise<string | null>;
-  getBusinessHoursByBarber(barberUserId: string): Promise<BusinessHours | null>;
+  getBusinessHoursByBarber(barberUserId: string): Promise<TenantSchedule | null>;
+  getScheduleByTenant(tenantId: string): Promise<TenantSchedule | null>;
 
   /**
    * Itens ocupados do barbeiro no dia (bookings ativos). `tx` opcional permite o
@@ -289,7 +290,7 @@ export class PrismaBookingRepository implements IBookingRepository {
     return barber?.barber_profile?.id ?? null;
   }
 
-  async getBusinessHoursByBarber(barberUserId: string): Promise<BusinessHours | null> {
+  async getBusinessHoursByBarber(barberUserId: string): Promise<TenantSchedule | null> {
     const barber = await prisma.user.findFirst({
       where: { id: barberUserId, role: 'BARBER' },
       select: {
@@ -300,11 +301,34 @@ export class PrismaBookingRepository implements IBookingRepository {
             lunch_start: true,
             lunch_end: true,
             slot_interval_minutes: true,
+            open_weekdays: true,
+            saturday_opening_time: true,
+            saturday_closing_time: true,
+            saturday_lunch_start: true,
+            saturday_lunch_end: true,
           },
         },
       },
     });
     return barber?.tenant ?? null;
+  }
+
+  async getScheduleByTenant(tenantId: string): Promise<TenantSchedule | null> {
+    return prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: {
+        opening_time: true,
+        closing_time: true,
+        lunch_start: true,
+        lunch_end: true,
+        slot_interval_minutes: true,
+        open_weekdays: true,
+        saturday_opening_time: true,
+        saturday_closing_time: true,
+        saturday_lunch_start: true,
+        saturday_lunch_end: true,
+      },
+    });
   }
 
   async findBusyBookingItems(

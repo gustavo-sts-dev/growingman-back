@@ -4,6 +4,8 @@ import {
   hhmmToMinutes,
   minutesToHHmm,
   type BusinessHours,
+  hoursForWeekday,
+  SATURDAY,
 } from './availability-grid';
 
 // Grade histórica hardcoded que este helper substitui — a fonte da verdade do
@@ -92,5 +94,91 @@ describe('availability-grid', () => {
       expect(slots).toContain('12:00');
       expect(slots).toHaveLength(20); // 08:00..17:30, passo 30 = 20 slots
     });
+  });
+});
+
+describe('hoursForWeekday', () => {
+  const base = {
+    opening_time: '08:00',
+    closing_time: '18:00',
+    lunch_start: '12:00',
+    lunch_end: '13:00',
+    slot_interval_minutes: 30,
+    open_weekdays: [1, 2, 3, 4, 5, 6],
+  };
+
+  it('devolve null no dia em que a barbearia não abre', () => {
+    // Domingo (0) fora de open_weekdays.
+    expect(hoursForWeekday(base, 0)).toBeNull();
+  });
+
+  it('devolve o expediente geral num dia comum', () => {
+    expect(hoursForWeekday(base, 3)).toEqual({
+      opening_time: '08:00',
+      closing_time: '18:00',
+      lunch_start: '12:00',
+      lunch_end: '13:00',
+      slot_interval_minutes: 30,
+    });
+  });
+
+  it('sábado usa o horário próprio quando configurado', () => {
+    const r = hoursForWeekday(
+      { ...base, saturday_opening_time: '09:00', saturday_closing_time: '13:00' },
+      SATURDAY,
+    );
+    expect(r).toMatchObject({ opening_time: '09:00', closing_time: '13:00' });
+  });
+
+  it('o almoço do sábado NÃO herda o geral', () => {
+    // Uma barbearia que abre só das 9 às 13 no sábado perderia metade do
+    // expediente para uma pausa que ela nunca configurou para esse dia.
+    const r = hoursForWeekday(
+      { ...base, saturday_opening_time: '09:00', saturday_closing_time: '13:00' },
+      SATURDAY,
+    );
+    expect(r).toMatchObject({ lunch_start: null, lunch_end: null });
+  });
+
+  it('sábado aceita almoço próprio', () => {
+    const r = hoursForWeekday(
+      {
+        ...base,
+        saturday_opening_time: '08:00',
+        saturday_closing_time: '16:00',
+        saturday_lunch_start: '11:00',
+        saturday_lunch_end: '11:30',
+      },
+      SATURDAY,
+    );
+    expect(r).toMatchObject({ lunch_start: '11:00', lunch_end: '11:30' });
+  });
+
+  it('meia configuração de sábado cai no expediente geral', () => {
+    // Só abertura, sem fechamento: aceitar isso obrigaria a inventar o outro
+    // limite, e a barbearia descobriria o palpite pela agenda.
+    const r = hoursForWeekday({ ...base, saturday_opening_time: '09:00' }, SATURDAY);
+    expect(r).toMatchObject({ opening_time: '08:00', closing_time: '18:00' });
+  });
+
+  it('sábado fechado vence o horário próprio', () => {
+    const r = hoursForWeekday(
+      {
+        ...base,
+        open_weekdays: [1, 2, 3, 4, 5],
+        saturday_opening_time: '09:00',
+        saturday_closing_time: '13:00',
+      },
+      SATURDAY,
+    );
+    expect(r).toBeNull();
+  });
+
+  it('a grade do sábado curto sai certa de ponta a ponta', () => {
+    const r = hoursForWeekday(
+      { ...base, saturday_opening_time: '09:00', saturday_closing_time: '11:00' },
+      SATURDAY,
+    );
+    expect(generateDaySlots(r!)).toEqual(['09:00', '09:30', '10:00', '10:30']);
   });
 });

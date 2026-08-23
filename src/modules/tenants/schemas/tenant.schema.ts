@@ -225,6 +225,22 @@ export const updateMyTenantSchema = z.object({
   lunch_start: hhmm.nullable().optional(),
   lunch_end: hhmm.nullable().optional(),
   slot_interval_minutes: formNumber(z.number().int().min(5).max(240)).optional(),
+
+  // Dias em que a barbearia abre. 0 = domingo … 6 = sábado.
+  // `Set` para recusar duplicata: [1,1,1] passaria pelo range e gravaria lixo.
+  open_weekdays: z
+    .array(z.number().int().min(0).max(6))
+    .max(7)
+    .refine((d) => new Set(d).size === d.length, {
+      message: 'Dia da semana repetido.',
+    })
+    .optional(),
+
+  // Expediente próprio de sábado. Null = sábado segue o expediente geral.
+  saturday_opening_time: hhmm.nullable().optional(),
+  saturday_closing_time: hhmm.nullable().optional(),
+  saturday_lunch_start: hhmm.nullable().optional(),
+  saturday_lunch_end: hhmm.nullable().optional(),
 })
   // Coerência do expediente: fechamento depois da abertura; almoço dentro do dia.
   .refine(
@@ -234,6 +250,37 @@ export const updateMyTenantSchema = z.object({
   .refine(
     (d) => !(d.lunch_start && d.lunch_end) || d.lunch_start < d.lunch_end,
     { message: 'O fim do almoço deve ser depois do início.', path: ['lunch_end'] },
+  )
+  // Sábado: abertura e fechamento andam juntos. Meia configuração obrigaria o
+  // sistema a inventar o outro limite, e a barbearia só descobriria o palpite
+  // olhando a agenda.
+  .refine(
+    (d) =>
+      d.saturday_opening_time === undefined ||
+      d.saturday_closing_time === undefined ||
+      !!d.saturday_opening_time === !!d.saturday_closing_time,
+    {
+      message: 'Informe abertura e fechamento do sábado, ou deixe os dois vazios.',
+      path: ['saturday_closing_time'],
+    },
+  )
+  .refine(
+    (d) =>
+      !(d.saturday_opening_time && d.saturday_closing_time) ||
+      d.saturday_opening_time < d.saturday_closing_time,
+    {
+      message: 'O fechamento do sábado deve ser depois da abertura.',
+      path: ['saturday_closing_time'],
+    },
+  )
+  .refine(
+    (d) =>
+      !(d.saturday_lunch_start && d.saturday_lunch_end) ||
+      d.saturday_lunch_start < d.saturday_lunch_end,
+    {
+      message: 'O fim do almoço de sábado deve ser depois do início.',
+      path: ['saturday_lunch_end'],
+    },
   );
 
 export type OnboardingInput = z.infer<typeof onboardingSchema>;

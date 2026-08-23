@@ -21,6 +21,66 @@ export interface BusinessHours {
   slot_interval_minutes: number;
 }
 
+/** Sábado, na convenção de `Date.getDay()`. */
+export const SATURDAY = 6;
+
+/**
+ * O expediente completo da barbearia: a faixa geral, os dias em que abre e o
+ * horário próprio de sábado, quando houver.
+ */
+export interface TenantSchedule extends BusinessHours {
+  /** 0 = domingo … 6 = sábado. */
+  open_weekdays: number[];
+  saturday_opening_time?: string | null;
+  saturday_closing_time?: string | null;
+  saturday_lunch_start?: string | null;
+  saturday_lunch_end?: string | null;
+}
+
+/**
+ * Resolve o expediente de UM dia da semana. `null` = fechado.
+ *
+ * Separado de `generateDaySlots` para que a função que gera a grade continue
+ * sabendo apenas de uma faixa de horários — quem decide QUAL faixa vale hoje é
+ * esta, e as duas podem ser testadas em separado.
+ *
+ * O sábado só usa horário próprio quando abertura E fechamento estão
+ * preenchidos. Aceitar só um dos dois obrigaria a inventar o outro, e a barbearia
+ * descobriria o palpite pela agenda.
+ */
+export function hoursForWeekday(
+  schedule: TenantSchedule,
+  weekday: number,
+): BusinessHours | null {
+  if (!schedule.open_weekdays.includes(weekday)) return null;
+
+  if (
+    weekday === SATURDAY &&
+    schedule.saturday_opening_time &&
+    schedule.saturday_closing_time
+  ) {
+    return {
+      opening_time: schedule.saturday_opening_time,
+      closing_time: schedule.saturday_closing_time,
+      // O almoço do sábado NÃO herda o geral: com horário próprio, nulo aqui
+      // significa "não fecha para almoço". Herdar faria uma barbearia que abre
+      // só das 9 às 13 no sábado perder a metade do expediente para uma pausa
+      // que ela nunca configurou para esse dia.
+      lunch_start: schedule.saturday_lunch_start ?? null,
+      lunch_end: schedule.saturday_lunch_end ?? null,
+      slot_interval_minutes: schedule.slot_interval_minutes,
+    };
+  }
+
+  return {
+    opening_time: schedule.opening_time,
+    closing_time: schedule.closing_time,
+    lunch_start: schedule.lunch_start ?? null,
+    lunch_end: schedule.lunch_end ?? null,
+    slot_interval_minutes: schedule.slot_interval_minutes,
+  };
+}
+
 /** Converte 'HH:mm' em minutos do dia (0..1439). Lança se o formato for inválido. */
 export function hhmmToMinutes(hhmm: string): number {
   const m = /^(\d{2}):(\d{2})$/.exec(hhmm);

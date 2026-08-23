@@ -166,8 +166,6 @@ model Tenant {
   // Horários no formato 'HH:mm' no fuso da barbearia (America/Sao_Paulo).
   // Defaults reproduzem EXATAMENTE a grade hardcoded anterior: aberto 08:00–18:00,
   // almoço 12:00–13:00, slots de 30min → 08:00..11:30 e 13:00..17:30.
-  // TODO(expediente-por-dia): hoje é um único expediente para todos os dias; um
-  // horário por dia da semana exigiria JSON/tabela dedicada.
   opening_time              String   @default("08:00") @db.VarChar(5)
   closing_time              String   @default("18:00") @db.VarChar(5)
   // Almoço opcional: se qualquer um for nulo, não há pausa. Slots que caem em
@@ -175,6 +173,27 @@ model Tenant {
   lunch_start               String?  @default("12:00") @db.VarChar(5)
   lunch_end                 String?  @default("13:00") @db.VarChar(5)
   slot_interval_minutes     Int      @default(30)
+
+  /// Dias da semana em que a barbearia abre. 0 = domingo … 6 = sábado,
+  /// igual a `Date.getDay()` e a `BlockedSlot.recurring_days`.
+  ///
+  /// O default traz os SETE dias porque é o comportamento que existia antes
+  /// deste campo: sem ele, toda barbearia já cadastrada perderia dias de agenda
+  /// no dia do deploy, sem ninguém ter pedido.
+  open_weekdays             Int[]    @default([0, 1, 2, 3, 4, 5, 6])
+
+  /// Expediente próprio de sábado — o caso comum de fechar mais cedo.
+  ///
+  /// Nulo em `saturday_opening_time`/`saturday_closing_time` significa "sábado
+  /// segue o expediente geral". Os dois andam juntos: meia configuração (abre
+  /// às 9 e fecha às "herdado") seria ambígua, e a validação recusa.
+  ///
+  /// O almoço de sábado não herda: quando o sábado tem horário próprio, nulo
+  /// aqui quer dizer "não fecha para almoço", a mesma leitura do almoço geral.
+  saturday_opening_time     String?  @db.VarChar(5)
+  saturday_closing_time     String?  @db.VarChar(5)
+  saturday_lunch_start      String?  @db.VarChar(5)
+  saturday_lunch_end        String?  @db.VarChar(5)
 
   global_commission_rate    Decimal  @default(50.00) @db.Decimal(5, 2)
   privacy_policy_url        String?  @db.VarChar(1024)

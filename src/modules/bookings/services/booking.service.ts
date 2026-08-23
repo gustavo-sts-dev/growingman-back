@@ -16,11 +16,12 @@ import {
   BookingTx,
 } from "../repositories/booking.repository";
 import {
+  getBrazilianDayOfWeek,
   getBrazilianTimeParts,
   getBrazilianYMD,
   parseBrazilianDateTime,
 } from "../../../shared/utils/timezone";
-import type { BusinessHours } from "../utils/availability-grid";
+import { hoursForWeekday, type TenantSchedule } from "../utils/availability-grid";
 import { checkoutService } from "./checkout.service";
 import {
   scheduleBookingReminder,
@@ -162,7 +163,7 @@ export class BookingService {
   // Expediente do tenant dono do barbeiro (grade de availability, rota pública).
   async getBusinessHoursByBarber(
     barberUserId: string,
-  ): Promise<BusinessHours | null> {
+  ): Promise<TenantSchedule | null> {
     return this.repo.getBusinessHoursByBarber(barberUserId);
   }
 
@@ -236,7 +237,10 @@ export class BookingService {
   }
 
   /**
-   * @param options.enforceAdvanceLimit Aplica a janela de MAX_ADVANCE_DAYS.
+   * @param options.enforceAdvanceLimit Aplica a janela de MAX_ADVANCE_DAYS e
+   *   recusa agendar em dia que a barbearia não abre. As duas regras andam
+   *   juntas porque valem para o mesmo público: quem agenda pela página. No
+   *   painel o dono precisa poder encaixar alguém num domingo fechado.
    *   Padrão `true` (fail-closed): quem pode dispensar precisa dizer que pode.
    *   O painel dispensa — lá a data do agendamento é a data que a recepção está
    *   navegando na agenda, e limitar isso quebraria o uso normal do dono.
@@ -321,6 +325,18 @@ export class BookingService {
           `Agendamentos são permitidos com no máximo ${MAX_ADVANCE_DAYS} dias de antecedência.`,
           400,
         );
+      }
+    }
+
+    // Dia em que a barbearia não abre.
+    //
+    // A grade de horários já não oferece nada nesses dias, mas a grade é UI: um
+    // POST direto na rota pública passaria por cima dela. Como todo o resto que
+    // vem do cliente, o dia também é conferido aqui.
+    if (options.enforceAdvanceLimit ?? true) {
+      const schedule = await this.repo.getScheduleByTenant(tenantId);
+      if (schedule && !hoursForWeekday(schedule, getBrazilianDayOfWeek(startTime))) {
+        throw new AppError("A barbearia não abre neste dia da semana.", 400);
       }
     }
 
