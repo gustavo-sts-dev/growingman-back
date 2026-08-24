@@ -490,6 +490,19 @@ model Referral {
   @@index([referrer_tenant_id])
 }
 
+/**
+ * O que o desconto abate.
+ *
+ * `PERCENT` é a recompensa de quem INDICA (10% por indicação, até cinco).
+ * `FIXED` é o bônus de boas-vindas de quem FOI indicado (valor em reais). São
+ * coisas diferentes na mesma tabela porque compartilham todo o ciclo de vida:
+ * ativação, prazo e a varredura que expira.
+ */
+enum ReferralDiscountKind {
+  PERCENT
+  FIXED
+}
+
 enum ReferralDiscountStatus {
   /** Conquistado, mas fora das 5 vagas simultâneas. Ainda NÃO conta prazo. */
   PENDING
@@ -518,7 +531,15 @@ model ReferralDiscount {
   status       ReferralDiscountStatus @default(PENDING)
   /// Percentual deste desconto. Gravado (e não constante) para que uma mudança
   /// futura na política não reescreva o que já foi prometido a quem indicou.
+  kind         ReferralDiscountKind   @default(PERCENT)
   percent      Int                    @default(10)
+  /**
+   * Valor em reais abatido, quando `kind = FIXED`. Nulo nos percentuais.
+   *
+   * Gravado por desconto, e não lido de uma constante na hora de cobrar: mudar
+   * a política amanhã não pode reescrever o que já foi prometido a quem entrou.
+   */
+  amount       Decimal?               @db.Decimal(10, 2)
   activated_at DateTime?              @db.Timestamptz()
   expires_at   DateTime?              @db.Timestamptz()
   created_at   DateTime               @default(now()) @db.Timestamptz()

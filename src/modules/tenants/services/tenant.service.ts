@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { addDays, addMonths } from "date-fns";
 import { asaasService } from "../../payments/services/asaas.service";
 import { referralService } from "./referral.service";
+import { REFERRED_DISCOUNT_AMOUNT } from "../referral-policy";
 import { env } from "../../../config/env";
 import { buildSubscriptionQuote, calculateSubscriptionPricing } from "../subscription-pricing";
 import { AppError } from "../../../shared/errors/AppError";
@@ -139,12 +140,27 @@ export class TenantService {
     // única vez por barbearia, meses após o cadastro — ou seja, o tipo de código
     // que só se descobre quebrado quando a cobrança não sai.
     const billingRequired = env.BILLING_ENABLED && trialEndsAt === null;
+
+    /*
+      O código de indicação é conferido AQUI, antes de criar a assinatura.
+
+      Quem entra indicado ganha um abatimento em reais, e ele só cumpre seu papel
+      se estiver na PRIMEIRA fatura — é o incentivo para assinar. Como o valor da
+      assinatura é fixado na criação no Asaas, saber disso depois obrigaria a
+      refazer a cobrança. O vínculo em si só pode ser gravado após o tenant
+      existir, então a validação e o registro ficam em momentos diferentes.
+    */
+    const temIndicacao = data.referralCode
+      ? await referralService.codigoValido(data.referralCode).catch(() => false)
+      : false;
+
     const payment = env.BILLING_ENABLED
       ? await this.generateSubscriptionInvoice(data, {
           // Sem cortesia, o primeiro vencimento é em 3 dias.
           firstDueDate: trialEndsAt ?? addDays(new Date(), FIRST_DUE_DAYS),
           // Só quem paga agora precisa do PIX na tela.
           withPixNow: billingRequired,
+          comBonusIndicacao: temIndicacao,
         })
       : null;
 
@@ -235,7 +251,7 @@ export class TenantService {
    */
   private async generateSubscriptionInvoice(
     data: OnboardingInput,
-    opts: { firstDueDate: Date; withPixNow: boolean },
+    opts: { firstDueDate: Date; withPixNow: boolean; comBonusIndicacao?: boolean },
   ) {
     const customer = await asaasService.createCustomer(
       data.adminName,
@@ -248,7 +264,12 @@ export class TenantService {
     // a base. O adicional entra via `subscriptionService.syncValue` à medida que
     // profissionais são cadastrados — inclusive durante a cortesia, de modo que
     // no fim do trial a cobrança já sai pelo tamanho real da barbearia.
-    const pricing = calculateSubscriptionPricing(0);
+    // Barbearia recém-criada não tem profissional: o bruto é a base. O bônus de
+    // quem entrou indicado já entra aqui, para valer na primeira fatura.
+    const pricing = buildSubscriptionQuote(0, {
+      percents: [],
+      amounts: opts.comBonusIndicacao ? [REFERRED_DISCOUNT_AMOUNT] : [],
+    });
 
     const subscription = await asaasService.createSubscription({
       customerId: customer.id,
@@ -324,7 +345,7 @@ export class TenantService {
   async getSubscriptionPricing(tenantId: string) {
     const [activeBarbers, descontos] = await Promise.all([
       this.repo.countActiveBarbers(tenantId),
-      referralService.activeDiscountPercents(tenantId),
+      referralService.activeDiscounts(tenantId),
     ]);
     return buildSubscriptionQuote(activeBarbers, descontos);
   }

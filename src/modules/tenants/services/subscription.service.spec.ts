@@ -28,7 +28,7 @@ vi.mock('../../../shared/plugins/prisma', () => ({
 // dele entra no preço e que o pagamento dispara a confirmação.
 vi.mock('./referral.service', () => ({
   referralService: {
-    activeDiscountPercents: vi.fn().mockResolvedValue([]),
+    activeDiscounts: vi.fn().mockResolvedValue({ percents: [], amounts: [] }),
     confirmReferral: vi.fn(),
   },
 }));
@@ -58,7 +58,7 @@ describe('SubscriptionService', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     service = new SubscriptionService();
-    referral.activeDiscountPercents.mockResolvedValue([]);
+    referral.activeDiscounts.mockResolvedValue({ percents: [], amounts: [] });
     (prisma.referral.findUnique as any).mockResolvedValue(null);
     delete process.env.__BILLING;
   });
@@ -156,7 +156,7 @@ describe('SubscriptionService', () => {
     it('abate os descontos ativos do valor enviado ao Asaas', async () => {
       prisma.tenant.findUnique.mockResolvedValue({ asaas_subscription_id: 'sub_1' } as any);
       prisma.barberProfile.count.mockResolvedValue(6 as any);
-      referral.activeDiscountPercents.mockResolvedValue([10, 10]);
+      referral.activeDiscounts.mockResolvedValue({ percents: [10, 10], amounts: [] });
 
       await service.syncValue(TENANT_ID);
 
@@ -170,7 +170,7 @@ describe('SubscriptionService', () => {
     it('cinco indicações levam a mensalidade à metade', async () => {
       prisma.tenant.findUnique.mockResolvedValue({ asaas_subscription_id: 'sub_1' } as any);
       prisma.barberProfile.count.mockResolvedValue(6 as any);
-      referral.activeDiscountPercents.mockResolvedValue([10, 10, 10, 10, 10]);
+      referral.activeDiscounts.mockResolvedValue({ percents: [10, 10, 10, 10, 10], amounts: [] });
 
       await service.syncValue(TENANT_ID);
 

@@ -1,10 +1,40 @@
+/**
+ * Formatadores criados UMA vez, no módulo.
+ *
+ * Construir um `Intl.DateTimeFormat` é ordens de grandeza mais caro do que
+ * chamá-lo: ele carrega e resolve dados de localidade e fuso a cada `new`.
+ * Estas funções criavam um formatador por chamada, e a página de análise as
+ * chama TRÊS vezes por agendamento (dia, hora, dia da semana). Num período de
+ * um ano com 10 mil atendimentos isso eram ~30 mil construções — medido em 11
+ * segundos de resposta, com as consultas SQL somando menos de 100 ms.
+ *
+ * Reusar a instância não muda resultado algum: `format` é puro e sem estado.
+ */
+const FMT_DATA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+const FMT_HORA = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const FMT_DIA_SEMANA = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Sao_Paulo',
+  weekday: 'short',
+});
+
+const DIAS_SEMANA: Record<string, number> = {
+  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+};
+
 export function getBrazilianYMD(date: Date = new Date()): string {
-  const parts = new Intl.DateTimeFormat('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(date);
+  const parts = FMT_DATA.formatToParts(date);
 
   const day = parts.find(p => p.type === 'day')?.value;
   const month = parts.find(p => p.type === 'month')?.value;
@@ -42,12 +72,7 @@ export function getBrazilianNow(): Date {
 // Usa Intl (timeZone) por ser robusto a mudanças de offset/DST, em vez de assumir -03:00.
 // TODO: aceitar o fuso por-tenant quando existir; hoje fixo em America/Sao_Paulo.
 export function getBrazilianTimeParts(date: Date): { hours: number; minutes: number } {
-  const parts = new Intl.DateTimeFormat('pt-BR', {
-    timeZone: 'America/Sao_Paulo',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
+  const parts = FMT_HORA.formatToParts(date);
 
   const hours = Number(parts.find(p => p.type === 'hour')?.value ?? '0');
   const minutes = Number(parts.find(p => p.type === 'minute')?.value ?? '0');
@@ -60,14 +85,8 @@ export function getBrazilianTimeParts(date: Date): { hours: number; minutes: num
 // Compatível com Date.getDay()/BlockedSlot.recurring_days. Usa Intl para não depender
 // do fuso do servidor. TODO: fuso por-tenant quando existir.
 export function getBrazilianDayOfWeek(date: Date): number {
-  const weekday = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Sao_Paulo',
-    weekday: 'short',
-  }).format(date);
-  const map: Record<string, number> = {
-    Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
-  };
-  return map[weekday] ?? 0;
+  const weekday = FMT_DIA_SEMANA.format(date);
+  return DIAS_SEMANA[weekday] ?? 0;
 }
 
 

@@ -22,6 +22,9 @@ export const MAX_SIMULTANEOUS_DISCOUNTS = 5;
 /** Teto absoluto, derivado — não é um número solto que possa divergir. */
 export const MAX_DISCOUNT_PERCENT = REFERRAL_DISCOUNT_PERCENT * MAX_SIMULTANEOUS_DISCOUNTS;
 
+/** Abatimento em reais que a barbearia INDICADA ganha ao entrar. */
+export const REFERRED_DISCOUNT_AMOUNT = 15;
+
 /** Duração de cada desconto, contada a partir da ATIVAÇÃO. */
 export const REFERRAL_DISCOUNT_MONTHS = 3;
 
@@ -35,21 +38,49 @@ export const REFERRAL_DISCOUNT_MONTHS = 3;
  * "nunca haverá mais de 5 ativos" deixaria o limite dependendo de um invariante
  * mantido em outro arquivo; aqui ele é aritmético.
  */
+export interface DescontosAtivos {
+  /** Percentuais de quem indicou (10% por indicação). */
+  percents: number[];
+  /** Abatimentos em reais de quem foi indicado. */
+  amounts: number[];
+}
+
 export function applyReferralDiscount(
   total: number,
-  activeDiscountPercents: number[],
+  ativos: DescontosAtivos | number[],
 ): { total: number; discountPercent: number; discountValue: number } {
-  const somado = activeDiscountPercents.reduce((acc, p) => acc + p, 0);
+  // Aceita a forma antiga (só percentuais) para não obrigar todo chamador a
+  // mudar de uma vez.
+  const { percents, amounts } = Array.isArray(ativos)
+    ? { percents: ativos, amounts: [] as number[] }
+    : ativos;
+
+  const somado = percents.reduce((acc, p) => acc + p, 0);
   const discountPercent = Math.min(Math.max(0, somado), MAX_DISCOUNT_PERCENT);
 
   // Arredondado a 2 casas porque vira dinheiro na cobrança do Asaas, e ponto
   // flutuante acumula resto (0.1 + 0.2 !== 0.3).
-  const discountValue = Number(((total * discountPercent) / 100).toFixed(2));
+  const doPercentual = Number(((total * discountPercent) / 100).toFixed(2));
+
+  /*
+    Percentual PRIMEIRO, valor fixo depois.
+    A ordem muda o resultado, então precisa ser uma decisão e não um acaso:
+    aplicar os R$ 15 antes faria o percentual incidir sobre uma base menor e
+    entregar menos desconto do que a soma das duas promessas. Nesta ordem, cada
+    parte vale exatamente o que foi anunciado.
+  */
+  const doFixo = amounts.reduce((acc, v) => acc + Math.max(0, v), 0);
+
+  // Piso em zero: quem acumula 50% mais o bônus não passa a receber da gente.
+  const bruto = Math.max(0, total - doPercentual - doFixo);
+  const finalTotal = Number(bruto.toFixed(2));
 
   return {
-    total: Number((total - discountValue).toFixed(2)),
+    total: finalTotal,
     discountPercent,
-    discountValue,
+    // O valor abatido de fato — já considerando o piso, senão a tela mostraria
+    // um desconto maior do que o preço.
+    discountValue: Number((total - finalTotal).toFixed(2)),
   };
 }
 

@@ -75,13 +75,34 @@ describe('ReferralService', () => {
       );
     });
 
-    it('NÃO cria desconto ainda — só o vínculo', async () => {
+    it('dá o bônus de boas-vindas a quem FOI indicado, já ativo', async () => {
+      // O bônus de quem entra só faz sentido se aparecer na PRIMEIRA fatura —
+      // é o incentivo para assinar. Por isso nasce aqui, e não na confirmação
+      // do pagamento como a recompensa de quem indica.
       prisma.tenant.findUnique.mockResolvedValue({ id: REFERRER } as any);
       prisma.referral.create.mockResolvedValue({ id: 'ref-1' } as any);
 
       await service.registerReferral('ABC12345', REFERRED);
 
-      expect(prisma.referralDiscount.create).not.toHaveBeenCalled();
+      const data = (prisma.referralDiscount.create as any).mock.calls[0][0].data;
+      expect(data.tenant_id).toBe(REFERRED);
+      expect(data.kind).toBe('FIXED');
+      expect(Number(data.amount)).toBe(15);
+      expect(data.status).toBe('ACTIVE');
+      expect(data.expires_at).toBeInstanceOf(Date);
+    });
+
+    it('o bônus de quem entra NÃO premia quem indicou', async () => {
+      // A recompensa do indicador depende do primeiro pagamento; concedê-la aqui
+      // permitiria zerar a própria mensalidade com barbearias fantasma.
+      prisma.tenant.findUnique.mockResolvedValue({ id: REFERRER } as any);
+      prisma.referral.create.mockResolvedValue({ id: 'ref-1' } as any);
+
+      await service.registerReferral('ABC12345', REFERRED);
+
+      const criados = (prisma.referralDiscount.create as any).mock.calls;
+      expect(criados).toHaveLength(1);
+      expect(criados[0][0].data.tenant_id).not.toBe(REFERRER);
     });
 
     it('código inexistente devolve null, sem lançar', async () => {
@@ -176,6 +197,8 @@ describe('ReferralService', () => {
     it('expira o vencido e promove a fila, no mesmo tenant', async () => {
       prisma.referralDiscount.findMany
         .mockResolvedValueOnce([{ tenant_id: REFERRER }] as any)
+        // 2ª chamada: bônus em reais vencidos (nenhum aqui).
+        .mockResolvedValueOnce([] as any)
         .mockResolvedValueOnce([
           {
             id: 'velho',
@@ -202,10 +225,25 @@ describe('ReferralService', () => {
     });
 
     it('sem nada vencido, não escreve no banco', async () => {
-      prisma.referralDiscount.findMany.mockResolvedValueOnce([] as any);
+      prisma.referralDiscount.findMany.mockResolvedValue([] as any);
 
       expect(await service.sweepDiscounts(agora)).toEqual([]);
       expect(prisma.referralDiscount.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('expira o bônus em reais quando os 3 meses acabam', async () => {
+      // Ele não tem fila (é um por barbearia), então não passa pela promoção.
+      // Sem baixa explícita ficaria ATIVO para sempre, abatendo R$ 15 eternos.
+      prisma.referralDiscount.findMany
+        .mockResolvedValueOnce([] as any) // nenhum percentual vencido
+        .mockResolvedValueOnce([{ id: 'bonus-1', tenant_id: REFERRED }] as any);
+
+      const afetados = await service.sweepDiscounts(agora);
+
+      expect(afetados).toEqual([REFERRED]);
+      const [baixa] = (prisma.referralDiscount.updateMany as any).mock.calls;
+      expect(baixa[0].where.id.in).toEqual(['bonus-1']);
+      expect(baixa[0].data.status).toBe('EXPIRED');
     });
 
     it('avalia cada barbearia isoladamente', async () => {
@@ -213,6 +251,7 @@ describe('ReferralService', () => {
       // daria a vaga de um ao outro.
       prisma.referralDiscount.findMany
         .mockResolvedValueOnce([{ tenant_id: 'a' }, { tenant_id: 'b' }] as any)
+        .mockResolvedValueOnce([] as any) // sem bônus em reais vencidos
         .mockResolvedValue([
           {
             id: 'x',
@@ -225,7 +264,8 @@ describe('ReferralService', () => {
       const afetados = await service.sweepDiscounts(agora);
 
       expect(afetados).toEqual(['a', 'b']);
-      const consultas = (prisma.referralDiscount.findMany as any).mock.calls.slice(1);
+      // Pula as duas primeiras (candidatos e bônus vencidos).
+      const consultas = (prisma.referralDiscount.findMany as any).mock.calls.slice(2);
       expect(consultas.map((c: any) => c[0].where.tenant_id)).toEqual(['a', 'b']);
     });
   });

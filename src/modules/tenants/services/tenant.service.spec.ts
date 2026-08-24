@@ -8,6 +8,7 @@ import {
   CreateTenantWithAdminParams,
 } from '../repositories/tenant.repository';
 import { Prisma } from '@prisma/client';
+import { referralService } from '../services/referral.service';
 import {
   SUBSCRIPTION_BASE_PRICE,
   SUBSCRIPTION_PRICE_PER_BARBER,
@@ -18,7 +19,8 @@ import {
 // interessa só que o preço exibido considera os descontos vigentes.
 vi.mock('../services/referral.service', () => ({
   referralService: {
-    activeDiscountPercents: vi.fn().mockResolvedValue([]),
+    activeDiscounts: vi.fn().mockResolvedValue({ percents: [], amounts: [] }),
+    codigoValido: vi.fn().mockResolvedValue(false),
     registerReferral: vi.fn().mockResolvedValue('ref-1'),
   },
 }));
@@ -165,6 +167,37 @@ describe('TenantService (repositório em memória)', () => {
     expect(asaasService.createSubscription).toHaveBeenCalled();
     // Quem entra pagando recebe o PIX na hora.
     expect(result.payment).toHaveProperty('qrCodePayload');
+  });
+
+  it('quem entra por indicação já paga menos na PRIMEIRA fatura', async () => {
+    // O abatimento é o incentivo para assinar: chegar só na segunda cobrança
+    // seria chegar tarde. E o valor da assinatura é fixado na criação no Asaas.
+    env.BILLING_ENABLED = true;
+    repo.tenantCount = 5;
+    vi.mocked(referralService.codigoValido).mockResolvedValue(true);
+
+    const result = await service.onboardSaaS({
+      ...onboardInput,
+      referralCode: 'ABC12345',
+    } as any);
+
+    // 70 de base menos os 15 do bônus.
+    expect(asaasService.createSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ value: 55 }),
+    );
+    expect((result.payment as any).value).toBe(55);
+  });
+
+  it('sem código válido, cobra o valor cheio', async () => {
+    env.BILLING_ENABLED = true;
+    repo.tenantCount = 5;
+    vi.mocked(referralService.codigoValido).mockResolvedValue(false);
+
+    await service.onboardSaaS({ ...onboardInput, referralCode: 'NAOEXISTE' } as any);
+
+    expect(asaasService.createSubscription).toHaveBeenCalledWith(
+      expect.objectContaining({ value: 70 }),
+    );
   });
 
   it('onboardSaaS dispensa a cobrança quando BILLING_ENABLED está desligada', async () => {

@@ -71,18 +71,18 @@ services:
       - key: S3_PUBLIC_URL
         sync: false # domínio público do bucket, usado para montar as URLs
       - key: S3_BUCKET
-        value: growingman-uploads
+        value: growingman
       - key: S3_REGION
         value: auto # "auto" no R2; use a região real no B2/S3
 
       # --- Domínios e CORS ---
       # Trocar para o domínio próprio se você anexar um no Render.
       - key: FRONT_URL
-        value: https://growingman.vercel.app
+        value: https://growingman.space
       - key: SITE_URL
-        value: https://growingman.vercel.app
+        value: https://growingman.space
       - key: ALLOWED_ORIGINS
-        value: https://growingman.vercel.app
+        value: https://growingman.space
       # `property: host` devolveria só o hostname, e env.ts valida como URL
       # completa — preencha no dashboard após o primeiro deploy, com o https://.
       - key: PUBLIC_API_URL

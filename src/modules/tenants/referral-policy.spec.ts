@@ -161,3 +161,42 @@ describe('resolveDiscountQueue', () => {
     expect(r).toEqual({ toExpire: [], toActivate: [] });
   });
 });
+
+describe("applyReferralDiscount — abatimento em reais (quem foi indicado)", () => {
+  it("abate o valor fixo do total", () => {
+    const r = applyReferralDiscount(70, { percents: [], amounts: [15] });
+    expect(r.total).toBe(55);
+    expect(r.discountValue).toBe(15);
+  });
+
+  it("aplica o PERCENTUAL primeiro e o fixo depois", () => {
+    // A ordem muda o resultado. 200 com 10% = 180; menos 15 = 165.
+    // Na ordem inversa seria (200-15) * 0.9 = 166.50 — o percentual incidiria
+    // sobre base menor e entregaria menos do que as duas promessas somadas.
+    const r = applyReferralDiscount(200, { percents: [10], amounts: [15] });
+    expect(r.total).toBe(165);
+    expect(r.discountValue).toBe(35);
+  });
+
+  it("nunca deixa o total negativo", () => {
+    // 50% do teto mais o bônus poderiam passar do preço; a plataforma não paga
+    // a barbearia para usar o sistema.
+    const r = applyReferralDiscount(20, { percents: [10, 10, 10, 10, 10], amounts: [15] });
+    expect(r.total).toBe(0);
+    // E o desconto informado é o que coube, não o prometido.
+    expect(r.discountValue).toBe(20);
+  });
+
+  it("aceita a forma antiga, só com percentuais", () => {
+    // Compatibilidade: nem todo chamador precisou mudar de uma vez.
+    expect(applyReferralDiscount(200, [10, 10]).total).toBe(160);
+  });
+
+  it("sem desconto nenhum, o total não muda", () => {
+    expect(applyReferralDiscount(70, { percents: [], amounts: [] })).toEqual({
+      total: 70,
+      discountPercent: 0,
+      discountValue: 0,
+    });
+  });
+});

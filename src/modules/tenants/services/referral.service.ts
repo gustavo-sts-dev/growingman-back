@@ -1,4 +1,4 @@
-import { ReferralDiscountStatus } from '@prisma/client';
+import { ReferralDiscountKind, ReferralDiscountStatus } from '@prisma/client';
 import { addMonths } from 'date-fns';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { AppError } from '../../../shared/errors/AppError';
@@ -6,7 +6,9 @@ import {
   MAX_SIMULTANEOUS_DISCOUNTS,
   REFERRAL_DISCOUNT_MONTHS,
   REFERRAL_DISCOUNT_PERCENT,
+  REFERRED_DISCOUNT_AMOUNT,
   resolveDiscountQueue,
+  type DescontosAtivos,
 } from '../referral-policy';
 
 /**
@@ -69,11 +71,28 @@ export class ReferralService {
   }
 
   /**
+   * O código corresponde a alguma barbearia?
+   *
+   * Existe separado de `registerReferral` porque o cadastro precisa saber disso
+   * ANTES de o tenant existir: a assinatura no Asaas é criada com o valor já
+   * calculado, e o bônus de boas-vindas só cumpre seu papel se estiver na
+   * PRIMEIRA fatura. Depois de criada, mudar o valor exigiria refazer a cobrança.
+   */
+  async codigoValido(code: string): Promise<boolean> {
+    const dono = await prismaBase.tenant.findUnique({
+      where: { referral_code: code.trim().toUpperCase() },
+      select: { id: true },
+    });
+    return dono !== null;
+  }
+
+  /**
    * Registra que `referredTenantId` entrou por indicação de quem detém `code`.
    *
-   * Ainda NÃO gera desconto — só o vínculo. O direito nasce quando o indicado
-   * paga (`confirmReferral`), senão bastaria abrir barbearias fantasma para
-   * zerar a própria mensalidade.
+   * Concede JÁ o bônus de boas-vindas de quem foi indicado (R$ 15 por 3 meses).
+   * A recompensa de QUEM INDICOU, essa sim, só nasce quando o indicado paga
+   * (`confirmReferral`) — senão bastaria abrir barbearias fantasma para zerar a
+   * própria mensalidade.
    *
    * Devolve null em vez de lançar quando o código não existe: um código digitado
    * errado não pode derrubar um cadastro que, de resto, está correto.
@@ -95,6 +114,32 @@ export class ReferralService {
           referred_tenant_id: referredTenantId,
         },
       });
+
+      /*
+        Bônus de boas-vindas de quem FOI indicado: R$ 15 por 3 meses.
+
+        Concedido AQUI, no cadastro, e não na confirmação do pagamento como a
+        recompensa de quem indica. Os dois lados têm riscos opostos: premiar
+        quem indica antes do pagamento convidaria a criar barbearias fantasma,
+        enquanto o bônus de quem entra SÓ faz sentido se aparecer na PRIMEIRA
+        fatura — é o incentivo para assinar, e chegar depois seria chegar tarde.
+
+        Já nasce ATIVO e com prazo: é um só por barbearia (`referred_tenant_id`
+        é único), então nunca disputa vaga na fila dos percentuais.
+      */
+      const agora = new Date();
+      await prismaBase.referralDiscount.create({
+        data: {
+          tenant_id: referredTenantId,
+          referral_id: referral.id,
+          kind: ReferralDiscountKind.FIXED,
+          amount: REFERRED_DISCOUNT_AMOUNT,
+          status: ReferralDiscountStatus.ACTIVE,
+          activated_at: agora,
+          expires_at: addMonths(agora, REFERRAL_DISCOUNT_MONTHS),
+        },
+      });
+
       return referral.id;
     } catch {
       // `referred_tenant_id` é UNIQUE: a barbearia já foi indicada por alguém.
@@ -120,8 +165,15 @@ export class ReferralService {
 
     if (!referral || referral.confirmed_at) return;
 
+    // Só os PERCENTUAIS disputam as cinco vagas. O bônus em reais de quem foi
+    // indicado também mora nesta tabela, e conta-lo aqui roubaria uma vaga de
+    // recompensa de quem indica — dois programas diferentes, um teto só.
     const ativos = await prismaBase.referralDiscount.count({
-      where: { tenant_id: referral.referrer_tenant_id, status: ReferralDiscountStatus.ACTIVE },
+      where: {
+        tenant_id: referral.referrer_tenant_id,
+        status: ReferralDiscountStatus.ACTIVE,
+        kind: ReferralDiscountKind.PERCENT,
+      },
     });
 
     const temVaga = ativos < MAX_SIMULTANEOUS_DISCOUNTS;
@@ -144,13 +196,21 @@ export class ReferralService {
     ]);
   }
 
-  /** Percentuais que estão valendo AGORA para o tenant. */
-  async activeDiscountPercents(tenantId: string): Promise<number[]> {
+  /** Descontos valendo AGORA para o tenant, separados por tipo. */
+  async activeDiscounts(tenantId: string): Promise<DescontosAtivos> {
     const ativos = await prismaBase.referralDiscount.findMany({
       where: { tenant_id: tenantId, status: ReferralDiscountStatus.ACTIVE },
-      select: { percent: true },
+      select: { kind: true, percent: true, amount: true },
     });
-    return ativos.map((d) => d.percent);
+
+    return {
+      percents: ativos
+        .filter((d) => d.kind === ReferralDiscountKind.PERCENT)
+        .map((d) => d.percent),
+      amounts: ativos
+        .filter((d) => d.kind === ReferralDiscountKind.FIXED)
+        .map((d) => Number(d.amount ?? 0)),
+    };
   }
 
   /**
@@ -175,10 +235,36 @@ export class ReferralService {
 
     const afetados: string[] = [];
 
+    /*
+      Bônus em reais vencidos.
+
+      Eles não têm fila (é um por barbearia), então não passam por
+      `resolveDiscountQueue` — e sem esta baixa explícita ficariam ATIVOS para
+      sempre, descontando R$ 15 muito depois dos três meses combinados.
+    */
+    const fixosVencidos = await prismaBase.referralDiscount.findMany({
+      where: {
+        kind: ReferralDiscountKind.FIXED,
+        status: ReferralDiscountStatus.ACTIVE,
+        expires_at: { lte: now },
+      },
+      select: { id: true, tenant_id: true },
+    });
+
+    if (fixosVencidos.length > 0) {
+      await prismaBase.referralDiscount.updateMany({
+        where: { id: { in: fixosVencidos.map((d) => d.id) } },
+        data: { status: ReferralDiscountStatus.EXPIRED },
+      });
+      afetados.push(...fixosVencidos.map((d) => d.tenant_id));
+    }
+
     for (const { tenant_id } of candidatos) {
+      // A fila é só dos percentuais. O bônus em reais expira sozinho, logo abaixo.
       const doTenant = await prismaBase.referralDiscount.findMany({
         where: {
           tenant_id,
+          kind: ReferralDiscountKind.PERCENT,
           status: { in: [ReferralDiscountStatus.ACTIVE, ReferralDiscountStatus.PENDING] },
         },
         select: { id: true, status: true, expires_at: true, created_at: true },
@@ -216,7 +302,8 @@ export class ReferralService {
       afetados.push(tenant_id);
     }
 
-    return afetados;
+    // Um tenant pode ter tido bônus e percentual vencendo no mesmo passe.
+    return [...new Set(afetados)];
   }
 
   /** Resumo para a tela do dono. */
@@ -225,7 +312,7 @@ export class ReferralService {
       this.getOrCreateCode(tenantId),
       prismaBase.referralDiscount.findMany({
         where: { tenant_id: tenantId },
-        select: { id: true, status: true, percent: true, expires_at: true, created_at: true },
+        select: { id: true, kind: true, status: true, percent: true, amount: true, expires_at: true, created_at: true },
         orderBy: { created_at: 'asc' },
       }),
       prismaBase.referral.findMany({
@@ -244,12 +331,22 @@ export class ReferralService {
 
     return {
       code,
-      discountPercent: ativos.reduce((acc, d) => acc + d.percent, 0),
+      // Só os percentuais somam percentual; o bônus em reais vai em campo próprio,
+      // senão R$ 15 apareceriam como "15%" na tela.
+      discountPercent: ativos
+        .filter((d) => d.kind === ReferralDiscountKind.PERCENT)
+        .reduce((acc, d) => acc + d.percent, 0),
+      /** Abatimento em reais de quem entrou por indicação. Zero para os demais. */
+      discountAmount: ativos
+        .filter((d) => d.kind === ReferralDiscountKind.FIXED)
+        .reduce((acc, d) => acc + Number(d.amount ?? 0), 0),
       maxSimultaneous: MAX_SIMULTANEOUS_DISCOUNTS,
       discounts: discounts.map((d) => ({
         id: d.id,
+        kind: d.kind,
         status: d.status,
         percent: d.percent,
+        amount: d.amount === null ? null : Number(d.amount),
         expiresAt: d.expires_at,
       })),
       referrals: indicacoes.map((r) => ({

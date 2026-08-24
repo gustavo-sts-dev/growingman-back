@@ -1,4 +1,4 @@
-import { applyReferralDiscount } from './referral-policy';
+import { applyReferralDiscount, type DescontosAtivos } from './referral-policy';
 
 /**
  * Política de preço da assinatura SaaS.
@@ -58,10 +58,10 @@ export interface SubscriptionQuote extends SubscriptionPricing {
  */
 export function buildSubscriptionQuote(
   activeBarbers: number,
-  discountPercents: number[],
+  descontos: DescontosAtivos | number[],
 ): SubscriptionQuote {
   const pricing = calculateSubscriptionPricing(activeBarbers);
-  const comDesconto = applyReferralDiscount(pricing.total, discountPercents);
+  const comDesconto = applyReferralDiscount(pricing.total, descontos);
 
   return {
     ...pricing,

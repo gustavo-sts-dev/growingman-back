@@ -42,7 +42,7 @@ export class SubscriptionService {
       prismaBase.barberProfile.count({
         where: { tenant_id: tenantId, is_active: true },
       }),
-      referralService.activeDiscountPercents(tenantId),
+      referralService.activeDiscounts(tenantId),
     ]);
 
     return buildSubscriptionQuote(activeBarbers, descontos).total;
