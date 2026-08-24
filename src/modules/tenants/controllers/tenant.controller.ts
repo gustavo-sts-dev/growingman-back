@@ -1,26 +1,61 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import { tenantService } from '../services/tenant.service';
 import { referralService } from '../services/referral.service';
 import { requireTenantId } from '../../../shared/utils/require-tenant';
 import { onboardingSchema, updateMyTenantSchema } from '../schemas/tenant.schema';
 
+const resendSchema = z.object({ email: z.string().trim().toLowerCase().email() });
+
 export class TenantController {
-  onboarding = async (req: FastifyRequest, reply: FastifyReply) => {
-    // 1. Validação dos dados
+  /**
+   * POST /onboarding/initiate
+   * Valida dados, salva payload no Redis e envia e-mail de verificação.
+   * O tenant/user NÃO são criados aqui.
+   */
+  initiateOnboarding = async (req: FastifyRequest, reply: FastifyReply) => {
     const parsedData = onboardingSchema.safeParse(req.body);
-    
+
     if (!parsedData.success) {
       return reply.code(400).send({
         message: 'Dados de entrada inválidos',
-        errors: parsedData.error.format()
+        errors: parsedData.error.format(),
       });
     }
 
-    // 2. Chama o Serviço
-    const result = await tenantService.onboardSaaS(parsedData.data);
+    const result = await tenantService.initiateOnboarding(parsedData.data);
+    return reply.code(200).send(result);
+  };
 
-    // 3. Retorna Sucesso (com QR Code Pix da Assinatura)
+  /**
+   * GET /onboarding/confirm?token=<token>
+   * Consome o token do Redis, cria o tenant + user e dispara o billing.
+   */
+  confirmOnboarding = async (
+    req: FastifyRequest<{ Querystring: { token?: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const { token } = req.query;
+    if (!token || typeof token !== 'string' || token.length < 10) {
+      return reply.code(400).send({ message: 'Token inválido.' });
+    }
+
+    const result = await tenantService.confirmOnboarding(token);
     return reply.code(201).send(result);
+  };
+
+  /**
+   * POST /onboarding/resend
+   * Reenvia o e-mail de verificação (resposta genérica — não vaza pendências).
+   */
+  resendVerification = async (req: FastifyRequest, reply: FastifyReply) => {
+    const parsed = resendSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ message: 'E-mail inválido.' });
+    }
+
+    const result = await tenantService.resendVerification(parsed.data.email);
+    return reply.code(200).send(result);
   };
 
   getBySlug = async (req: FastifyRequest<{ Params: { slug: string } }>, reply: FastifyReply) => {
@@ -36,7 +71,7 @@ export class TenantController {
       return reply.status(404).send({ message: 'Tenant não encontrado' });
     }
     return reply.send(tenant);
-  }
+  };
 
   getMySubscription = async (req: FastifyRequest, reply: FastifyReply) => {
     const tenantId = requireTenantId(req);
@@ -62,7 +97,7 @@ export class TenantController {
     const data = updateMyTenantSchema.parse(req.body);
     const updated = await tenantService.updateMyTenant(tenantId, data);
     return reply.send(updated);
-  }
+  };
 }
 
 export const tenantController = new TenantController();

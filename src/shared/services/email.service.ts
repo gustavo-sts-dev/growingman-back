@@ -61,6 +61,25 @@ export class EmailService {
       return false;
     }
   }
+
+  /**
+   * Template HTML do e-mail de verificação de conta enviado no onboarding.
+   * Mesmo padrão visual do e-mail de reset de senha.
+   */
+  buildVerificationEmailHtml(name: string, link: string): string {
+    return `
+      <div style="font-family: Arial, sans-serif; max-width: 480px; margin: 0 auto;">
+        <h2 style="color: #111;">Confirme seu e-mail</h2>
+        <p>Olá, ${name}.</p>
+        <p>Você iniciou o cadastro da sua barbearia na plataforma Growingman. Clique no botão abaixo para confirmar seu e-mail e concluir o cadastro. O link é válido por 24 horas.</p>
+        <p style="text-align: center; margin: 32px 0;">
+          <a href="${link}" style="background: #111; color: #fff; padding: 12px 24px; border-radius: 8px; text-decoration: none; display: inline-block;">Confirmar e-mail e criar conta</a>
+        </p>
+        <p style="color: #666; font-size: 13px;">Se você não iniciou este cadastro, ignore este e-mail — nenhuma conta será criada.</p>
+        <p style="color: #666; font-size: 13px;">Ou copie e cole este link no navegador:<br><a href="${link}" style="color: #111; word-break: break-all;">${link}</a></p>
+      </div>
+    `;
+  }
 }
 
 export const emailService = new EmailService();

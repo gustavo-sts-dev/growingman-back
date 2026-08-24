@@ -1,13 +1,16 @@
 import { Prisma } from "@prisma/client";
 import { addDays, addMonths } from "date-fns";
+import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import { asaasService } from "../../payments/services/asaas.service";
 import { referralService } from "./referral.service";
 import { REFERRED_DISCOUNT_AMOUNT } from "../referral-policy";
 import { env } from "../../../config/env";
-import { buildSubscriptionQuote, calculateSubscriptionPricing } from "../subscription-pricing";
+import { buildSubscriptionQuote } from "../subscription-pricing";
 import { AppError } from "../../../shared/errors/AppError";
 import { pickDefined } from "../../../shared/utils/pick-defined";
-import bcrypt from "bcryptjs";
+import { connectRedis } from "../../../config/redis-client";
+import { emailService } from "../../../shared/services/email.service";
 import {
   ITenantRepository,
   tenantRepository,
@@ -84,6 +87,12 @@ const LAUNCH_FREE_MONTHS = 3;
 /** Prazo do primeiro vencimento de quem entra pagando. */
 const FIRST_DUE_DAYS = 3;
 
+// Redis key prefixes para o fluxo de verificação de e-mail no onboarding.
+const PENDING_ONBOARDING_PREFIX = "pending-onboarding:";
+const PENDING_ONBOARDING_EMAIL_PREFIX = "pending-onboarding-email:";
+// TTL: 24 horas — tempo generoso para o dono não perder o link.
+const PENDING_ONBOARDING_TTL_SECONDS = 24 * 60 * 60;
+
 /**
  * Data no formato AAAA-MM-DD no fuso de Brasília.
  *
@@ -100,19 +109,140 @@ function toYmd(date: Date): string {
 }
 
 /**
- * Regra de negócio de TENANTS. SRP: onboarding (checagem de slug, criação da
- * subconta/PIX no Asaas, hash da senha) e update seguro do próprio tenant
+ * Shape do payload serializado no Redis enquanto o e-mail não é confirmado.
+ * A senha NUNCA chega aqui em texto puro — só o hash bcrypt.
+ */
+interface PendingOnboardingPayload {
+  adminName: string;
+  adminEmail: string;
+  adminPasswordHash: string;
+  adminCpfCnpj: string;
+  tenantName: string;
+  tenantSlug: string;
+  referralCode?: string;
+}
+
+/**
+ * Regra de negócio de TENANTS. SRP: onboarding em duas etapas (verificação de
+ * e-mail → criação de conta) e update seguro do próprio tenant
  * (allowlist anti-mass-assignment + derivação de mp_connected). Depende de
  * `ITenantRepository` (DIP); a atomicidade do onboarding vive no repositório.
  */
 export class TenantService {
   constructor(private readonly repo: ITenantRepository = tenantRepository) {}
 
-  async onboardSaaS(data: OnboardingInput) {
+  /**
+   * Passo 1 do onboarding: valida os dados, gera token, salva payload no Redis
+   * e envia e-mail de verificação. O Tenant e o User NÃO são criados aqui —
+   * só existirão após confirmOnboarding().
+   */
+  async initiateOnboarding(data: OnboardingInput) {
     if (await this.repo.slugExists(data.tenantSlug)) {
       throw new AppError("Este slug já está em uso por outra barbearia.", 400);
     }
 
+    if (await this.repo.emailExists(data.adminEmail)) {
+      throw new AppError("Este e-mail já está cadastrado na plataforma.", 400);
+    }
+
+    const redis = await connectRedis().catch(() => undefined);
+    if (!redis) {
+      // Redis indisponível: sem ele não há como custodiar os dados até a
+      // confirmação. Falha explícita — melhor do que criar conta sem verificar.
+      throw new AppError(
+        "Serviço de cadastro temporariamente indisponível. Tente novamente em instantes.",
+        503,
+      );
+    }
+
+    // SEC: hash da senha ANTES de guardar no Redis. O plaintext nunca sai do
+    // request atual — o que fica no Redis é o mesmo artefato que iria ao banco.
+    const adminPasswordHash = await bcrypt.hash(data.adminPassword, BCRYPT_SALT_ROUNDS);
+
+    // Se já houver um pedido pendente para este e-mail, invalida o token antigo
+    // sobrescrevendo a chave. O link anterior para de funcionar automaticamente.
+    const emailKey = `${PENDING_ONBOARDING_EMAIL_PREFIX}${data.adminEmail}`;
+    const existingToken = await redis.get(emailKey);
+    if (existingToken) {
+      await redis.del(`${PENDING_ONBOARDING_PREFIX}${existingToken}`).catch(() => undefined);
+    }
+
+    const token = crypto.randomBytes(32).toString("hex");
+    const payload: PendingOnboardingPayload = {
+      adminName: data.adminName,
+      adminEmail: data.adminEmail,
+      adminPasswordHash,
+      adminCpfCnpj: data.adminCpfCnpj,
+      tenantName: data.tenantName,
+      tenantSlug: data.tenantSlug,
+      referralCode: data.referralCode,
+    };
+
+    // Duas chaves: a principal (token → payload) e o índice (email → token)
+    // para localizar e invalidar pedidos anteriores do mesmo e-mail.
+    await redis.set(
+      `${PENDING_ONBOARDING_PREFIX}${token}`,
+      JSON.stringify(payload),
+      "EX",
+      PENDING_ONBOARDING_TTL_SECONDS,
+    );
+    await redis.set(emailKey, token, "EX", PENDING_ONBOARDING_TTL_SECONDS);
+
+    const link = `${env.FRONT_URL}/confirmar-cadastro?token=${token}`;
+
+    const sent = await emailService.send({
+      to: data.adminEmail,
+      subject: "Confirme seu e-mail para concluir o cadastro — Growingman",
+      html: emailService.buildVerificationEmailHtml(data.adminName, link),
+      text: `Confirme seu e-mail para concluir o cadastro da barbearia "${data.tenantName}". Acesse: ${link} (válido por 24 horas).`,
+    });
+
+    // Em dev sem Resend, loga o link para teste manual sem travar o fluxo.
+    if (!sent && env.NODE_ENV !== "production") {
+      console.log(`[Onboarding][dev] Link de confirmação para ${data.adminEmail}: ${link}`);
+    }
+
+    return {
+      message: "Verifique seu e-mail para concluir o cadastro.",
+      emailSent: sent,
+    };
+  }
+
+  /**
+   * Passo 2 do onboarding: valida o token, cria Tenant + User e dispara o
+   * billing (Asaas). O e-mail é considerado verificado ao concluir este passo.
+   */
+  async confirmOnboarding(token: string) {
+    const redis = await connectRedis().catch(() => undefined);
+    if (!redis) {
+      throw new AppError("Serviço de cadastro temporariamente indisponível.", 503);
+    }
+
+    const tokenKey = `${PENDING_ONBOARDING_PREFIX}${token}`;
+    const raw = await redis.get(tokenKey);
+    if (!raw) {
+      throw new AppError("Link inválido ou expirado. Solicite um novo cadastro.", 400);
+    }
+
+    const payload: PendingOnboardingPayload = JSON.parse(raw);
+
+    // Re-verifica unicidade: nas 24h de janela alguém pode ter tomado o slug
+    // ou e-mail. Melhor rejeitar aqui do que travar numa constraint do banco.
+    if (await this.repo.slugExists(payload.tenantSlug)) {
+      throw new AppError(
+        "O slug escolhido foi ocupado por outra barbearia enquanto você aguardava. Inicie um novo cadastro com um slug diferente.",
+        409,
+      );
+    }
+    if (await this.repo.emailExists(payload.adminEmail)) {
+      throw new AppError(
+        "Este e-mail já foi cadastrado. Tente fazer login ou recuperar a senha.",
+        409,
+      );
+    }
+
+    // ── Lógica de billing ──────────────────────────────────────────────────
+    //
     // Cortesia de lançamento: as primeiras `LAUNCH_FREE_TENANTS` barbearias não
     // pagam nos primeiros `LAUNCH_FREE_MONTHS` meses.
     //
@@ -124,21 +254,8 @@ export class TenantService {
         ? addMonths(new Date(), LAUNCH_FREE_MONTHS)
         : null;
 
-    // A mensalidade pertence à conta master da Growingman. Criar uma subconta
-    // Asaas é outro processo regulatório e não faz parte deste formulário.
-    //
     // Fora de produção `BILLING_ENABLED` vem desligada, então o onboarding local
     // não depende do Asaas: a conta é criada sem cobrança e `payment` volta null.
-    //
-    // A ASSINATURA é criada também para quem ganhou a cortesia — só que com o
-    // primeiro vencimento no FIM do trial. O Asaas segura a cobrança até lá
-    // sozinho, e no dia ela entra pela mesma esteira de webhook das demais.
-    //
-    // A alternativa era não criar nada agora e ter uma rotina que, três meses
-    // depois, saísse caçando trials vencidos para abrir assinatura. Isso exigiria
-    // reter o CPF do dono para usá-lo no futuro e criaria um caminho que roda uma
-    // única vez por barbearia, meses após o cadastro — ou seja, o tipo de código
-    // que só se descobre quebrado quando a cobrança não sai.
     const billingRequired = env.BILLING_ENABLED && trialEndsAt === null;
 
     /*
@@ -150,12 +267,12 @@ export class TenantService {
       refazer a cobrança. O vínculo em si só pode ser gravado após o tenant
       existir, então a validação e o registro ficam em momentos diferentes.
     */
-    const temIndicacao = data.referralCode
-      ? await referralService.codigoValido(data.referralCode).catch(() => false)
+    const temIndicacao = payload.referralCode
+      ? await referralService.codigoValido(payload.referralCode).catch(() => false)
       : false;
 
     const payment = env.BILLING_ENABLED
-      ? await this.generateSubscriptionInvoice(data, {
+      ? await this.generateSubscriptionInvoice(payload, {
           // Sem cortesia, o primeiro vencimento é em 3 dias.
           firstDueDate: trialEndsAt ?? addDays(new Date(), FIRST_DUE_DAYS),
           // Só quem paga agora precisa do PIX na tela.
@@ -164,20 +281,16 @@ export class TenantService {
         })
       : null;
 
-    const passwordHash = await bcrypt.hash(
-      data.adminPassword,
-      BCRYPT_SALT_ROUNDS,
-    );
-
+    // ── Criação atômica no banco ────────────────────────────────────────────
     let created;
     try {
       created = await this.repo.createTenantWithAdmin({
-        tenantName: data.tenantName,
-        tenantSlug: data.tenantSlug,
-        adminName: data.adminName,
-        adminEmail: data.adminEmail,
-        adminPhonePlaceholder: data.adminCpfCnpj, // placeholder (sem campo de telefone ainda)
-        adminPasswordHash: passwordHash,
+        tenantName: payload.tenantName,
+        tenantSlug: payload.tenantSlug,
+        adminName: payload.adminName,
+        adminEmail: payload.adminEmail,
+        adminPhonePlaceholder: payload.adminCpfCnpj,
+        adminPasswordHash: payload.adminPasswordHash, // hash vem do Redis
         trialEndsAt,
       });
     } catch (error) {
@@ -194,9 +307,9 @@ export class TenantService {
     //
     // Código inválido não derruba o cadastro — a barbearia foi criada e cobrada;
     // recusar tudo por causa de um código digitado errado seria desproporcional.
-    if (data.referralCode) {
+    if (payload.referralCode) {
       const vinculo = await referralService
-        .registerReferral(data.referralCode, created.tenantId)
+        .registerReferral(payload.referralCode, created.tenantId)
         .catch(() => null);
 
       if (!vinculo) {
@@ -227,6 +340,12 @@ export class TenantService {
       }
     }
 
+    // Limpa os tokens do Redis (uso único).
+    await redis.del(tokenKey).catch(() => undefined);
+    await redis
+      .del(`${PENDING_ONBOARDING_EMAIL_PREFIX}${payload.adminEmail}`)
+      .catch(() => undefined);
+
     return {
       success: true,
       tenantId: created.tenantId,
@@ -242,6 +361,56 @@ export class TenantService {
   }
 
   /**
+   * Reenvia o e-mail de verificação para um cadastro pendente.
+   * Responde sempre com mensagem genérica — não vaza se o e-mail tem pedido
+   * pendente ou não.
+   */
+  async resendVerification(email: string) {
+    const genericResponse = {
+      message:
+        "Se houver um cadastro pendente para este e-mail, reenviamos o link de confirmação.",
+    };
+
+    const redis = await connectRedis().catch(() => undefined);
+    if (!redis) return genericResponse;
+
+    const emailKey = `${PENDING_ONBOARDING_EMAIL_PREFIX}${email}`;
+    const existingToken = await redis.get(emailKey);
+    if (!existingToken) return genericResponse;
+
+    const raw = await redis.get(`${PENDING_ONBOARDING_PREFIX}${existingToken}`);
+    if (!raw) return genericResponse;
+
+    const payload: PendingOnboardingPayload = JSON.parse(raw);
+
+    // Gera novo token e invalida o anterior.
+    const newToken = crypto.randomBytes(32).toString("hex");
+    await redis.del(`${PENDING_ONBOARDING_PREFIX}${existingToken}`).catch(() => undefined);
+    await redis.set(
+      `${PENDING_ONBOARDING_PREFIX}${newToken}`,
+      raw,
+      "EX",
+      PENDING_ONBOARDING_TTL_SECONDS,
+    );
+    await redis.set(emailKey, newToken, "EX", PENDING_ONBOARDING_TTL_SECONDS);
+
+    const link = `${env.FRONT_URL}/confirmar-cadastro?token=${newToken}`;
+
+    const sent = await emailService.send({
+      to: payload.adminEmail,
+      subject: "Confirme seu e-mail para concluir o cadastro — Growingman",
+      html: emailService.buildVerificationEmailHtml(payload.adminName, link),
+      text: `Confirme seu e-mail para concluir o cadastro da barbearia "${payload.tenantName}". Acesse: ${link} (válido por 24 horas).`,
+    });
+
+    if (!sent && env.NODE_ENV !== "production") {
+      console.log(`[Onboarding][dev] Reenvio de link para ${payload.adminEmail}: ${link}`);
+    }
+
+    return genericResponse;
+  }
+
+  /**
    * Assinatura recorrente do SaaS na conta Master.
    *
    * Antes isto gerava UMA fatura avulsa: a barbearia pagava o primeiro mês e
@@ -250,7 +419,7 @@ export class TenantService {
    * sozinho e nos avisa por webhook quando vencem ou são pagas.
    */
   private async generateSubscriptionInvoice(
-    data: OnboardingInput,
+    data: Pick<PendingOnboardingPayload, "adminName" | "adminEmail" | "adminCpfCnpj" | "tenantName">,
     opts: { firstDueDate: Date; withPixNow: boolean; comBonusIndicacao?: boolean },
   ) {
     const customer = await asaasService.createCustomer(
@@ -327,12 +496,6 @@ export class TenantService {
     return this.stripSecret(tenant);
   }
 
-  /**
-   * Mensalidade atual da barbearia, derivada do número de profissionais ativos.
-   * Calculada na hora em vez de guardada em coluna: assim não existe o estado
-   * intermediário de um preço gravado que envelheceu depois de alguém ativar ou
-   * desativar um profissional.
-   */
   /**
    * Mensalidade exibida no painel.
    *

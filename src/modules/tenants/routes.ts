@@ -3,15 +3,32 @@ import { tenantController } from './controllers/tenant.controller';
 import { tenantSlugParamsSchema } from './schemas/tenant.schema';
 
 export async function tenantRoutes(app: FastifyInstance) {
-  // Cadastro de barbearia. É rota pública e cara: roda bcrypt, conta tenants
-  // para decidir a cortesia de lançamento e chama a API do Asaas. Sem limite
-  // próprio ela caía só no global de 100/min — o bastante para queimar as vagas
-  // gratuitas, torrar CPU no bcrypt e encher o banco de barbearia falsa.
-  // Cadastro é ato humano e raro; 5/hora por IP não atrapalha ninguém de verdade.
+  // ── Onboarding em duas etapas (verificação de e-mail antes de criar a conta) ──
+  //
+  // Passo 1: valida dados, salva no Redis e envia e-mail de confirmação.
+  // Rota pública e cara (bcrypt + consulta ao banco + e-mail). Rate limit
+  // agressivo: 5/hora por IP evita queimar vagas de lançamento e torrar CPU.
   app.post(
-    '/onboarding',
+    '/onboarding/initiate',
     { config: { rateLimit: { max: 5, timeWindow: '1 hour' } } },
-    tenantController.onboarding,
+    tenantController.initiateOnboarding,
+  );
+
+  // Passo 2: consome o token, cria tenant + user e dispara billing no Asaas.
+  // Quem clica no link do e-mail cai aqui. Rate limit generoso (o token já é
+  // o fator de autenticação), mas protege contra enumeração de tokens.
+  app.get(
+    '/onboarding/confirm',
+    { config: { rateLimit: { max: 10, timeWindow: '1 hour' } } },
+    tenantController.confirmOnboarding,
+  );
+
+  // Reenvio do e-mail de verificação. Resposta genérica (não vaza pendências).
+  // Rate limit restrito: 3/hora por IP para não virar vetor de spam.
+  app.post(
+    '/onboarding/resend',
+    { config: { rateLimit: { max: 3, timeWindow: '1 hour' } } },
+    tenantController.resendVerification,
   );
 
   app.get('/my', { onRequest: [app.authenticate] }, tenantController.getMyTenant);

@@ -71,6 +71,8 @@ export interface ITenantRepository {
   countTenants(): Promise<number>;
   /** Profissionais ativos da barbearia — entram no cálculo da mensalidade. */
   countActiveBarbers(tenantId: string): Promise<number>;
+  /** Verifica se o e-mail já está vinculado a algum User (qualquer role). */
+  emailExists(email: string): Promise<boolean>;
   createTenantWithAdmin(params: CreateTenantWithAdminParams): Promise<{ tenantId: string; userId: string }>;
   findPublicBySlug(slug: string): Promise<PublicTenant | null>;
   findOwnerById(tenantId: string): Promise<OwnerTenant | null>;
@@ -97,6 +99,10 @@ export class PrismaTenantRepository implements ITenantRepository {
 
   async countActiveBarbers(tenantId: string): Promise<number> {
     return prisma.barberProfile.count({ where: { tenant_id: tenantId, is_active: true } });
+  }
+
+  async emailExists(email: string): Promise<boolean> {
+    return (await prisma.user.findFirst({ where: { email }, select: { id: true } })) !== null;
   }
 
   async createTenantWithAdmin(params: CreateTenantWithAdminParams) {
