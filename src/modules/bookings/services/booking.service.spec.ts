@@ -1181,3 +1181,88 @@ describe("findClientFirstNameByPhone — não vaza sobrenome", () => {
     ).resolves.toBeNull();
   });
 });
+
+/**
+ * Grade do dia da agenda do painel.
+ *
+ * Existia escrita à mão no frontend — 08:00 às 17:30, de 30 em 30, com o almoço
+ * fixo — e por isso ignorava o expediente configurado pela barbearia. Estes
+ * testes fixam que a grade sai do MESMO lugar que a disponibilidade pública.
+ */
+describe("BookingService.getDayGrid", () => {
+  const TERCA = "2026-08-25"; // terça-feira
+  const SABADO = "2026-08-29";
+  const DOMINGO = "2026-08-30";
+
+  const expediente = (over: Record<string, unknown> = {}) => ({
+    opening_time: "08:00",
+    closing_time: "18:00",
+    lunch_start: "12:00",
+    lunch_end: "13:00",
+    slot_interval_minutes: 30,
+    open_weekdays: [1, 2, 3, 4, 5, 6],
+    saturday_opening_time: null,
+    saturday_closing_time: null,
+    saturday_lunch_start: null,
+    saturday_lunch_end: null,
+    ...over,
+  });
+
+  // Instância própria: a do describe externo vive no escopo dele.
+  let servico: BookingService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    servico = new BookingService();
+  });
+
+  it("respeita abertura, fechamento e intervalo do tenant", async () => {
+    mockedPrisma.tenant.findUnique.mockResolvedValue(
+      expediente({ opening_time: "09:00", closing_time: "12:00", lunch_start: null, lunch_end: null, slot_interval_minutes: 60 }) as any,
+    );
+
+    const r = await servico.getDayGrid(TENANT_ID, TERCA);
+
+    expect(r.open).toBe(true);
+    expect(r.slots).toEqual(["09:00", "10:00", "11:00"]);
+    expect(r.intervalMinutes).toBe(60);
+  });
+
+  it("remove os horários do almoço", async () => {
+    mockedPrisma.tenant.findUnique.mockResolvedValue(
+      expediente({ opening_time: "11:00", closing_time: "14:00" }) as any,
+    );
+
+    const r = await servico.getDayGrid(TENANT_ID, TERCA);
+
+    expect(r.slots).toEqual(["11:00", "11:30", "13:00", "13:30"]);
+  });
+
+  it("dia fechado devolve grade vazia", async () => {
+    // Domingo fora de open_weekdays: a agenda não deve oferecer linha nenhuma.
+    mockedPrisma.tenant.findUnique.mockResolvedValue(expediente() as any);
+
+    const r = await servico.getDayGrid(TENANT_ID, DOMINGO);
+
+    expect(r).toMatchObject({ open: false, slots: [] });
+  });
+
+  it("sábado usa o horário próprio quando configurado", async () => {
+    mockedPrisma.tenant.findUnique.mockResolvedValue(
+      expediente({ saturday_opening_time: "09:00", saturday_closing_time: "11:00" }) as any,
+    );
+
+    const r = await servico.getDayGrid(TENANT_ID, SABADO);
+
+    // E sem o almoço geral: o sábado próprio não herda a pausa.
+    expect(r.slots).toEqual(["09:00", "09:30", "10:00", "10:30"]);
+  });
+
+  it("tenant inexistente não quebra a tela", async () => {
+    mockedPrisma.tenant.findUnique.mockResolvedValue(null as any);
+
+    const r = await servico.getDayGrid(TENANT_ID, TERCA);
+
+    expect(r).toEqual({ open: false, slots: [], intervalMinutes: 30 });
+  });
+});

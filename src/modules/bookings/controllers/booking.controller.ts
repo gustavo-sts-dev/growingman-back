@@ -8,6 +8,7 @@ import {
   clientLookupQuerySchema,
   checkoutBodySchema,
   createPaymentRequestSchema,
+  dayGridQuerySchema,
 } from "../schemas/booking.schema";
 import { z } from "zod";
 import { paymentRequestService } from '../services/payment-request.service';
@@ -165,6 +166,23 @@ export class BookingController {
       role: req.user.role,
     });
     return reply.code(201).send(result);
+  };
+
+  /**
+   * Grade do dia para a agenda do painel.
+   *
+   * Diferente de `getAvailability`: aqui não entra barbeiro nem ocupação — são as
+   * LINHAS da tabela, o expediente da barbearia naquele dia. Quem está ocupado
+   * é resolvido pela própria tela, que já tem os agendamentos.
+   */
+  getDayGrid = async (
+    req: FastifyRequest<{ Querystring: { date: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const tenantId = requireTenantId(req);
+    const { date } = dayGridQuerySchema.parse(req.query);
+
+    return reply.send(await bookingService.getDayGrid(tenantId, date));
   };
 
   getAvailability = async (

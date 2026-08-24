@@ -186,3 +186,8 @@ export const availabilityQuerySchema = z.object({
     .optional(),
 });
 
+
+/** Query de `GET /bookings/day-grid`. O tenant vem da sessão, nunca da URL. */
+export const dayGridQuerySchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data deve estar em AAAA-MM-DD'),
+});

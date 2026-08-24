@@ -21,7 +21,11 @@ import {
   getBrazilianYMD,
   parseBrazilianDateTime,
 } from "../../../shared/utils/timezone";
-import { hoursForWeekday, type TenantSchedule } from "../utils/availability-grid";
+import {
+  generateDaySlots,
+  hoursForWeekday,
+  type TenantSchedule,
+} from "../utils/availability-grid";
 import { checkoutService } from "./checkout.service";
 import {
   scheduleBookingReminder,
@@ -161,6 +165,38 @@ export class BookingService {
   }
 
   // Expediente do tenant dono do barbeiro (grade de availability, rota pública).
+  /**
+   * Grade de horários de UM dia, para a agenda do painel.
+   *
+   * Usa exatamente as mesmas funções que resolvem a disponibilidade da página
+   * pública (`hoursForWeekday` + `generateDaySlots`). É de propósito: o painel
+   * tinha a grade escrita à mão no frontend — 08:00 às 17:30, de 30 em 30, com o
+   * almoço fixo — e por isso ignorava o expediente que a barbearia configurou.
+   * Duas grades separadas divergem na primeira mudança de horário; uma só, não.
+   *
+   * `open: false` quando a barbearia não abre nesse dia da semana.
+   */
+  async getDayGrid(tenantId: string, date: string) {
+    const schedule = await this.repo.getScheduleByTenant(tenantId);
+    if (!schedule) return { open: false, slots: [], intervalMinutes: 30 };
+
+    // Meio-dia para ancorar o dia sem risco de virada por fuso.
+    const weekday = getBrazilianDayOfWeek(new Date(`${date}T12:00:00.000-03:00`));
+    const hours = hoursForWeekday(schedule, weekday);
+
+    if (!hours) {
+      return { open: false, slots: [], intervalMinutes: schedule.slot_interval_minutes };
+    }
+
+    return {
+      open: true,
+      slots: generateDaySlots(hours),
+      // O painel usa o intervalo para sugerir o fim de um bloqueio novo; sem
+      // ele voltaria a assumir 30 minutos e a contradizer a grade ao lado.
+      intervalMinutes: hours.slot_interval_minutes,
+    };
+  }
+
   async getBusinessHoursByBarber(
     barberUserId: string,
   ): Promise<TenantSchedule | null> {

@@ -11,6 +11,7 @@ import {
   clientLookupQuerySchema,
   checkoutBodySchema,
   createPaymentRequestSchema,
+  dayGridQuerySchema,
 } from './schemas/booking.schema';
 import {
   createBlockedSlotSchema,
@@ -132,6 +133,17 @@ export async function bookingRoutes(app: FastifyInstance) {
       security: [{ bearerAuth: [] }]
     }
   }, blockedSlotController.create as any);
+
+  // Grade de horários do dia (linhas da agenda), derivada do expediente do tenant.
+  app.get('/day-grid', {
+    onRequest: [app.authenticate, app.authorize(BLOCKED_SLOT_ROLES)],
+    schema: {
+      tags: ['Bookings'],
+      summary: 'Time grid for a given day, from the tenant schedule',
+      querystring: dayGridQuerySchema,
+      security: [{ bearerAuth: [] }]
+    }
+  }, bookingController.getDayGrid as any);
 
   app.get('/blocked-slots', {
     onRequest: [app.authenticate, app.authorize(BLOCKED_SLOT_ROLES)],
