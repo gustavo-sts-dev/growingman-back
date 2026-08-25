@@ -2,8 +2,23 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { FinanceService } from './finance.service';
 import { AppError } from '../../../shared/errors/AppError';
 
+// Mock do checkoutService para não depender de prisma real.
+vi.mock('../../bookings/services/checkout.service', () => ({
+  checkoutService: {
+    reverseFinalizedBooking: vi.fn().mockResolvedValue({
+      estornado: 50,
+      pontosRevertidos: 10,
+      comissoesPagasMantidas: 0,
+      produtosDevolvidos: 0,
+    }),
+  },
+}));
+
+import { checkoutService } from '../../bookings/services/checkout.service';
+
 const TENANT_ID = 'tenant-1';
 const TX_ID = 'tx-1';
+const BOOKING_ID = 'booking-1';
 
 /**
  * Exclusão de lançamento. O service recebe o repositório por injeção, então o
@@ -13,6 +28,7 @@ function serviceCom(transacao: unknown) {
   const repo = {
     findTransactionForDeletion: vi.fn().mockResolvedValue(transacao),
     deleteTransaction: vi.fn().mockResolvedValue(undefined),
+    revertBookingToConfirmed: vi.fn().mockResolvedValue(undefined),
   };
   return { service: new FinanceService(repo as any), repo };
 }
@@ -25,10 +41,12 @@ describe('FinanceService.deleteTransaction', () => {
       id: TX_ID,
       type: 'INCOME',
       cashRegisterStatus: 'OPEN',
+      bookingId: null,
+      bookingStatus: null,
     });
 
     return service.deleteTransaction(TENANT_ID, TX_ID).then((r) => {
-      expect(r).toEqual({ deleted: true });
+      expect(r).toEqual({ deleted: true, bookingReverted: undefined });
       expect(repo.deleteTransaction).toHaveBeenCalledWith(TX_ID, TENANT_ID);
     });
   });
@@ -39,6 +57,8 @@ describe('FinanceService.deleteTransaction', () => {
       id: TX_ID,
       type: 'INCOME',
       cashRegisterStatus: null,
+      bookingId: null,
+      bookingStatus: null,
     });
 
     await service.deleteTransaction(TENANT_ID, TX_ID);
@@ -53,6 +73,8 @@ describe('FinanceService.deleteTransaction', () => {
       id: TX_ID,
       type: 'INCOME',
       cashRegisterStatus: 'CLOSED',
+      bookingId: null,
+      bookingStatus: null,
     });
 
     await expect(service.deleteTransaction(TENANT_ID, TX_ID)).rejects.toBeInstanceOf(AppError);
@@ -66,6 +88,8 @@ describe('FinanceService.deleteTransaction', () => {
       id: TX_ID,
       type: 'COMMISSION_PAYMENT',
       cashRegisterStatus: 'OPEN',
+      bookingId: null,
+      bookingStatus: null,
     });
 
     await expect(service.deleteTransaction(TENANT_ID, TX_ID)).rejects.toBeInstanceOf(AppError);
@@ -81,5 +105,44 @@ describe('FinanceService.deleteTransaction', () => {
       statusCode: 404,
     });
     expect(repo.deleteTransaction).not.toHaveBeenCalled();
+  });
+
+  // --- Novos cenários: sincronia caixa ↔ agenda ---
+
+  it('apagar receita de checkout reverte o booking para CONFIRMED', async () => {
+    // Quando a transação veio de um checkout (tem booking_id e o booking está
+    // COMPLETED), apagar a receita deve desfazer todo o checkout: comissão,
+    // pontos, estoque, e voltar o status para CONFIRMED.
+    const { service, repo } = serviceCom({
+      id: TX_ID,
+      type: 'INCOME',
+      cashRegisterStatus: 'OPEN',
+      bookingId: BOOKING_ID,
+      bookingStatus: 'COMPLETED',
+    });
+
+    const result = await service.deleteTransaction(TENANT_ID, TX_ID);
+
+    expect(checkoutService.reverseFinalizedBooking).toHaveBeenCalledWith(BOOKING_ID);
+    expect(repo.revertBookingToConfirmed).toHaveBeenCalledWith(BOOKING_ID);
+    expect(repo.deleteTransaction).toHaveBeenCalledWith(TX_ID, TENANT_ID);
+    expect(result).toEqual({ deleted: true, bookingReverted: BOOKING_ID });
+  });
+
+  it('apagar transação com booking NÃO-COMPLETED não reverte checkout', async () => {
+    // Booking já foi cancelado por outra via — não há checkout para desfazer.
+    const { service, repo } = serviceCom({
+      id: TX_ID,
+      type: 'INCOME',
+      cashRegisterStatus: 'OPEN',
+      bookingId: BOOKING_ID,
+      bookingStatus: 'CANCELLED',
+    });
+
+    await service.deleteTransaction(TENANT_ID, TX_ID);
+
+    expect(checkoutService.reverseFinalizedBooking).not.toHaveBeenCalled();
+    expect(repo.revertBookingToConfirmed).not.toHaveBeenCalled();
+    expect(repo.deleteTransaction).toHaveBeenCalled();
   });
 });

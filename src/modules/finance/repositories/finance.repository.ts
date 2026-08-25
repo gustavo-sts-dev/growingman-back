@@ -47,11 +47,15 @@ export interface BarberBalanceRow {
  * `createCommissionPayment`. Agregações (groupBy/_sum) vivem aqui; a matemática
  * de saldo e as regras vivem no serviço.
  */
-/** Só o que a regra de exclusão precisa decidir: tipo e situação do caixa. */
+/** Só o que a regra de exclusão precisa decidir: tipo, caixa e vínculo com booking. */
 export interface TransactionForDeletion {
   id: string;
   type: string;
   cashRegisterStatus: string | null;
+  /** Id do booking que originou esta transação (checkout), se houver. */
+  bookingId: string | null;
+  /** Status do booking vinculado, para decidir se precisa reverter. */
+  bookingStatus: string | null;
 }
 
 export interface IFinanceRepository {
@@ -67,6 +71,8 @@ export interface IFinanceRepository {
 
   findTransactionForDeletion(id: string, tenantId: string): Promise<TransactionForDeletion | null>;
   deleteTransaction(id: string, tenantId: string): Promise<void>;
+  /** Reverte um booking COMPLETED para CONFIRMED (pós-exclusão de receita). */
+  revertBookingToConfirmed(bookingId: string): Promise<void>;
 
   findRecentTransactions(tenantId: string, limit: number): Promise<unknown[]>;
 
@@ -166,6 +172,8 @@ export class PrismaFinanceRepository implements IFinanceRepository {
         id: true,
         type: true,
         cash_register: { select: { status: true } },
+        booking_id: true,
+        booking: { select: { status: true } },
       },
     });
     if (!found) return null;
@@ -173,6 +181,8 @@ export class PrismaFinanceRepository implements IFinanceRepository {
       id: found.id,
       type: found.type,
       cashRegisterStatus: found.cash_register?.status ?? null,
+      bookingId: found.booking_id ?? null,
+      bookingStatus: found.booking?.status ?? null,
     };
   }
 
@@ -182,12 +192,28 @@ export class PrismaFinanceRepository implements IFinanceRepository {
     await prisma.transaction.deleteMany({ where: { id, tenant_id: tenantId } });
   }
 
+  async revertBookingToConfirmed(bookingId: string): Promise<void> {
+    await prisma.booking.update({
+      where: { id: bookingId },
+      data: { status: 'CONFIRMED' },
+    });
+  }
+
   async findRecentTransactions(tenantId: string, limit: number): Promise<unknown[]> {
     return prisma.transaction.findMany({
       where: { tenant_id: tenantId },
       orderBy: { created_at: 'desc' },
       take: limit,
-      include: { barber_profile: { include: { user: { select: { name: true } } } } },
+      include: {
+        barber_profile: { include: { user: { select: { name: true } } } },
+        booking: {
+          select: {
+            id: true,
+            status: true,
+            client: { select: { name: true } },
+          },
+        },
+      },
     });
   }
 

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { AppError } from '../../../shared/errors/AppError';
 import { getBrazilianDayStart } from '../../../shared/utils/timezone';
 import { IFinanceRepository, financeRepository } from '../repositories/finance.repository';
+import { checkoutService } from '../../bookings/services/checkout.service';
 import type { TransactionInput } from '../schemas/finance.schema';
 
 /**
@@ -121,8 +122,18 @@ export class FinanceService {
       );
     }
 
+    // Transação de checkout (tem booking_id): apagar a receita sem desfazer o
+    // checkout deixaria comissões devidas, pontos creditados e estoque descontado
+    // para um atendimento sem receita correspondente. O reverso completo trata
+    // tudo de uma vez — é o mesmo caminho que já roda quando um booking COMPLETED
+    // é cancelado na agenda.
+    if (found.bookingId && found.bookingStatus === 'COMPLETED') {
+      await checkoutService.reverseFinalizedBooking(found.bookingId);
+      await this.repo.revertBookingToConfirmed(found.bookingId);
+    }
+
     await this.repo.deleteTransaction(transactionId, tenantId);
-    return { deleted: true };
+    return { deleted: true, bookingReverted: found.bookingId ?? undefined };
   }
 
   async getRecentTransactions(tenantId: string, limit = 50) {
