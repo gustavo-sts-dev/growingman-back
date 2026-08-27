@@ -81,8 +81,14 @@ const BCRYPT_SALT_ROUNDS = 10;
  * Promoção de lançamento: as primeiras barbearias entram sem cobrança e ganham
  * um período de cortesia. Passado o limite, o onboarding volta ao fluxo pago.
  */
-const LAUNCH_FREE_TENANTS = 5;
-const LAUNCH_FREE_MONTHS = 3;
+/** Quantas barbearias entram como piloto de lançamento. */
+const LAUNCH_PILOT_TENANTS = 5;
+
+/** Por quantos meses a piloto paga metade. */
+const LAUNCH_PILOT_MONTHS = 3;
+
+/** Abatimento da piloto, em percentual da mensalidade. */
+const LAUNCH_PILOT_PERCENT = 50;
 
 /** Prazo do primeiro vencimento de quem entra pagando. */
 const FIRST_DUE_DAYS = 3;
@@ -243,20 +249,24 @@ export class TenantService {
 
     // ── Lógica de billing ──────────────────────────────────────────────────
     //
-    // Cortesia de lançamento: as primeiras `LAUNCH_FREE_TENANTS` barbearias não
-    // pagam nos primeiros `LAUNCH_FREE_MONTHS` meses.
-    //
-    // A contagem acontece fora da transação de criação, então duas inscrições
-    // simultâneas na última vaga poderiam ganhar a cortesia. Aceitável aqui: o
-    // custo é uma conta grátis a mais, e o volume de cadastro é humano.
-    const trialEndsAt =
-      (await this.repo.countTenants()) < LAUNCH_FREE_TENANTS
-        ? addMonths(new Date(), LAUNCH_FREE_MONTHS)
-        : null;
+    /*
+      Piloto de lançamento: as primeiras `LAUNCH_PILOT_TENANTS` barbearias pagam
+      METADE nos primeiros `LAUNCH_PILOT_MONTHS` meses.
+
+      Antes eram três meses grátis, e isso mudava a natureza do cadastro: a
+      assinatura nascia com o primeiro vencimento lá na frente e sem PIX na tela.
+      Agora a piloto é cliente pagante desde o primeiro dia — só com desconto —
+      então o fluxo dela é igual ao de qualquer outra, e `trial_ends_at` fica nulo.
+
+      A contagem acontece fora da transação de criação, então duas inscrições
+      simultâneas na última vaga poderiam ganhar o desconto. Aceitável: o custo é
+      meia mensalidade a mais por três meses, e o volume de cadastro é humano.
+    */
+    const ehPiloto = (await this.repo.countTenants()) < LAUNCH_PILOT_TENANTS;
 
     // Fora de produção `BILLING_ENABLED` vem desligada, então o onboarding local
     // não depende do Asaas: a conta é criada sem cobrança e `payment` volta null.
-    const billingRequired = env.BILLING_ENABLED && trialEndsAt === null;
+    const billingRequired = env.BILLING_ENABLED;
 
     /*
       O código de indicação é conferido AQUI, antes de criar a assinatura.
@@ -273,11 +283,11 @@ export class TenantService {
 
     const payment = env.BILLING_ENABLED
       ? await this.generateSubscriptionInvoice(payload, {
-          // Sem cortesia, o primeiro vencimento é em 3 dias.
-          firstDueDate: trialEndsAt ?? addDays(new Date(), FIRST_DUE_DAYS),
-          // Só quem paga agora precisa do PIX na tela.
+          firstDueDate: addDays(new Date(), FIRST_DUE_DAYS),
           withPixNow: billingRequired,
           comBonusIndicacao: temIndicacao,
+          // O desconto da piloto entra já na primeira fatura, como o de indicação.
+          percentualPiloto: ehPiloto ? LAUNCH_PILOT_PERCENT : 0,
         })
       : null;
 
@@ -291,7 +301,8 @@ export class TenantService {
         adminEmail: payload.adminEmail,
         adminPhonePlaceholder: payload.adminCpfCnpj,
         adminPasswordHash: payload.adminPasswordHash, // hash vem do Redis
-        trialEndsAt,
+        // Piloto não é mais período gratuito: ela paga, só que metade.
+        trialEndsAt: null,
       });
     } catch (error) {
       // Uma assinatura órfã é pior que uma fatura órfã: ela cobra de novo todo mês.
@@ -328,9 +339,7 @@ export class TenantService {
         await this.repo.update(created.tenantId, {
           asaas_customer_id: payment.customerId,
           asaas_subscription_id: payment.subscriptionId,
-          // Quem está na cortesia não é ACTIVE: ainda não pagou nada. Vira ACTIVE
-          // quando a primeira cobrança for quitada, pelo webhook.
-          subscription_status: trialEndsAt ? 'TRIAL' : 'ACTIVE',
+          subscription_status: 'ACTIVE',
         });
       } catch (error) {
         console.error(
@@ -338,6 +347,28 @@ export class TenantService {
           { tenantId: created.tenantId, subscriptionId: payment.subscriptionId, error },
         );
       }
+    }
+
+    /*
+      Desconto da piloto.
+
+      Gravado depois do tenant existir e antes de devolver a resposta. Reusa a
+      mesma tabela de desconto da indicação: assim a varredura já o expira aos
+      três meses e já reajusta a assinatura no Asaas, sem uma segunda cópia
+      dessas regras.
+
+      Falha aqui não derruba o cadastro — a barbearia foi criada e cobrada. O
+      erro vai para o log com o id, que é como se reconcilia à mão.
+    */
+    if (ehPiloto) {
+      await referralService
+        .grantLaunchDiscount(created.tenantId, LAUNCH_PILOT_PERCENT, LAUNCH_PILOT_MONTHS)
+        .catch((error: unknown) =>
+          console.error('[Onboarding] Desconto de piloto não aplicado:', {
+            tenantId: created.tenantId,
+            error,
+          }),
+        );
     }
 
     // Limpa os tokens do Redis (uso único).
@@ -353,9 +384,16 @@ export class TenantService {
       // Diz ao frontend se existe etapa de pagamento — sem isso ele não teria
       // como distinguir "cobrança dispensada" de "cobrança que falhou".
       billingRequired,
-      // Presente só quando a barbearia pegou uma das vagas de lançamento.
-      trialEndsAt: trialEndsAt ? trialEndsAt.toISOString() : null,
-      trialMonths: trialEndsAt ? LAUNCH_FREE_MONTHS : null,
+      /**
+       * Piloto de lançamento: paga metade nos primeiros meses.
+       *
+       * Substitui o antigo `trialEndsAt`/`trialMonths`, que dizia "não pague
+       * até tal data". A piloto agora paga desde o começo, então o que a tela
+       * precisa saber é o abatimento e por quanto tempo.
+       */
+      pilot: ehPiloto
+        ? { percent: LAUNCH_PILOT_PERCENT, months: LAUNCH_PILOT_MONTHS }
+        : null,
       payment,
     };
   }
@@ -420,7 +458,12 @@ export class TenantService {
    */
   private async generateSubscriptionInvoice(
     data: Pick<PendingOnboardingPayload, "adminName" | "adminEmail" | "adminCpfCnpj" | "tenantName">,
-    opts: { firstDueDate: Date; withPixNow: boolean; comBonusIndicacao?: boolean },
+    opts: {
+      firstDueDate: Date;
+      withPixNow: boolean;
+      comBonusIndicacao?: boolean;
+      percentualPiloto?: number;
+    },
   ) {
     const customer = await asaasService.createCustomer(
       data.adminName,
@@ -436,7 +479,7 @@ export class TenantService {
     // Barbearia recém-criada não tem profissional: o bruto é a base. O bônus de
     // quem entrou indicado já entra aqui, para valer na primeira fatura.
     const pricing = buildSubscriptionQuote(0, {
-      percents: [],
+      percents: opts.percentualPiloto ? [opts.percentualPiloto] : [],
       amounts: opts.comBonusIndicacao ? [REFERRED_DISCOUNT_AMOUNT] : [],
     });
 

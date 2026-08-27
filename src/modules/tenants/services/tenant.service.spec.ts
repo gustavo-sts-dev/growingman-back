@@ -22,7 +22,25 @@ vi.mock('../services/referral.service', () => ({
     activeDiscounts: vi.fn().mockResolvedValue({ percents: [], amounts: [] }),
     codigoValido: vi.fn().mockResolvedValue(false),
     registerReferral: vi.fn().mockResolvedValue('ref-1'),
+    grantLaunchDiscount: vi.fn().mockResolvedValue(undefined),
   },
+}));
+
+/*
+  O cadastro passou a ser em duas etapas: `initiateOnboarding` guarda o payload
+  no Redis e manda o e-mail; `confirmOnboarding(token)` é que cria a barbearia.
+  Este dublê guarda em memória, para o teste exercitar a segunda etapa — que é
+  onde vivem a assinatura e o desconto.
+*/
+const redisFake = {
+  loja: new Map<string, string>(),
+  get: vi.fn(async (k: string) => redisFake.loja.get(k) ?? null),
+  set: vi.fn(async (k: string, v: string) => { redisFake.loja.set(k, v); return 'OK'; }),
+  del: vi.fn(async (k: string) => { redisFake.loja.delete(k); return 1; }),
+};
+
+vi.mock('../../../config/redis-client', () => ({
+  connectRedis: vi.fn(async () => redisFake),
 }));
 
 vi.mock('../../payments/services/asaas.service', () => ({
@@ -50,6 +68,10 @@ class FakeTenantRepository implements ITenantRepository {
   tenantCount = 0;
   async countTenants() {
     return this.tenantCount;
+  }
+  emails = new Set<string>();
+  async emailExists(email: string) {
+    return this.emails.has(email);
   }
   /** Profissionais ativos — entram no cálculo da mensalidade. */
   activeBarbers = 0;
@@ -84,6 +106,15 @@ const onboardInput = {
 } as any;
 
 describe('TenantService (repositório em memória)', () => {
+  /** Roda as duas etapas do cadastro e devolve o resultado da confirmação. */
+  const cadastrar = async (dados: unknown = onboardInput) => {
+    redisFake.loja.clear();
+    await service.initiateOnboarding(dados as never);
+    // O token é a chave gravada com o prefixo de cadastro pendente.
+    const chave = [...redisFake.loja.keys()].find((k) => k.startsWith('pending-onboarding:'));
+    return service.confirmOnboarding(chave!.replace('pending-onboarding:', ''));
+  };
+
   let repo: FakeTenantRepository;
   let service: TenantService;
   let billingOriginal: boolean;
@@ -104,13 +135,13 @@ describe('TenantService (repositório em memória)', () => {
 
   it('onboardSaaS rejeita slug já existente (400)', async () => {
     repo.slugs.add('barbearia-x');
-    await expect(service.onboardSaaS(onboardInput)).rejects.toMatchObject({ statusCode: 400 });
+    await expect(cadastrar()).rejects.toMatchObject({ statusCode: 400 });
   });
 
   it('onboardSaaS cria tenant + admin e devolve os ids', async () => {
     env.BILLING_ENABLED = true;
     repo.tenantCount = 5; // vagas de lançamento esgotadas: fluxo pago normal
-    const result = await service.onboardSaaS(onboardInput);
+    const result = await cadastrar();
     expect(result).toMatchObject({
       success: true,
       tenantId: 't-new',
@@ -121,48 +152,48 @@ describe('TenantService (repositório em memória)', () => {
   });
 
   it.each([0, 1, 4])(
-    'onboardSaaS dá 3 meses de cortesia quando já existem %i barbearias',
+    'piloto: com %i barbearias existentes, paga METADE desde a primeira fatura',
     async (existentes) => {
       env.BILLING_ENABLED = true;
       repo.tenantCount = existentes;
 
-      const result = await service.onboardSaaS(onboardInput);
+      const result = await cadastrar();
 
-      expect(result.billingRequired).toBe(false);
-      expect(result.trialMonths).toBe(3);
-
-      // A data gravada é ~3 meses à frente (tolerância de 1 dia).
-      const gravado = repo.created?.trialEndsAt as Date;
-      const esperado = new Date();
-      esperado.setMonth(esperado.getMonth() + 3);
-      expect(Math.abs(gravado.getTime() - esperado.getTime())).toBeLessThan(24 * 60 * 60 * 1000);
-      expect(result.trialEndsAt).toBe(gravado.toISOString());
-
-      // A assinatura É criada na cortesia — com o primeiro vencimento no FIM do
-      // trial. É o que faz a cobrança começar sozinha depois dos 3 meses, sem
-      // depender de uma rotina que precisaria guardar o CPF do dono e rodar uma
-      // única vez, meses após o cadastro.
+      // 70 de base, metade = 35.
       expect(asaasService.createSubscription).toHaveBeenCalledWith(
-        expect.objectContaining({ nextDueDate: gravado }),
+        expect.objectContaining({ value: SUBSCRIPTION_BASE_PRICE / 2 }),
       );
+      expect(result.pilot).toEqual({ percent: 50, months: 3 });
 
-      // Mas nada a pagar hoje: sem PIX na tela de cadastro.
-      expect(result.payment).not.toBeNull();
-      expect(result.payment).not.toHaveProperty('qrCodePayload');
-      expect(asaasService.getPixQrCode).not.toHaveBeenCalled();
+      // Piloto agora é cliente pagante: PIX na tela e cobrança em 3 dias.
+      expect(result.billingRequired).toBe(true);
+      expect(result.payment).toHaveProperty('qrCodePayload');
+
+      // E NÃO é mais período gratuito: sem data de fim de cortesia.
+      expect(repo.created?.trialEndsAt).toBeNull();
+
+      // O desconto é gravado com prazo, na mesma tabela que já sabe expirar e
+      // reajustar a assinatura no Asaas.
+      expect(referralService.grantLaunchDiscount).toHaveBeenCalledWith(
+        expect.any(String),
+        50,
+        3,
+      );
     },
   );
 
-  it('onboardSaaS cobra a partir da 6ª barbearia', async () => {
+  it('a partir da 6ª barbearia não há desconto de piloto', async () => {
     env.BILLING_ENABLED = true;
     repo.tenantCount = 5;
 
-    const result = await service.onboardSaaS(onboardInput);
+    const result = await cadastrar();
 
     expect(result.billingRequired).toBe(true);
+    expect(result.pilot).toBeNull();
+    expect(referralService.grantLaunchDiscount).not.toHaveBeenCalled();
     expect(result.payment).not.toBeNull();
-    expect(result.trialEndsAt).toBeNull();
-    expect(result.trialMonths).toBeNull();
+    // `trialEndsAt`/`trialMonths` saíram da resposta: não existe mais período
+    // gratuito, e a coluna fica nula para toda barbearia nova.
     expect(repo.created?.trialEndsAt).toBeNull();
     expect(asaasService.createSubscription).toHaveBeenCalled();
     // Quem entra pagando recebe o PIX na hora.
@@ -176,10 +207,7 @@ describe('TenantService (repositório em memória)', () => {
     repo.tenantCount = 5;
     vi.mocked(referralService.codigoValido).mockResolvedValue(true);
 
-    const result = await service.onboardSaaS({
-      ...onboardInput,
-      referralCode: 'ABC12345',
-    } as any);
+    const result = await cadastrar({ ...onboardInput, referralCode: 'ABC12345' });
 
     // 70 de base menos os 15 do bônus.
     expect(asaasService.createSubscription).toHaveBeenCalledWith(
@@ -193,7 +221,7 @@ describe('TenantService (repositório em memória)', () => {
     repo.tenantCount = 5;
     vi.mocked(referralService.codigoValido).mockResolvedValue(false);
 
-    await service.onboardSaaS({ ...onboardInput, referralCode: 'NAOEXISTE' } as any);
+    await cadastrar({ ...onboardInput, referralCode: 'NAOEXISTE' });
 
     expect(asaasService.createSubscription).toHaveBeenCalledWith(
       expect.objectContaining({ value: 70 }),
@@ -203,7 +231,7 @@ describe('TenantService (repositório em memória)', () => {
   it('onboardSaaS dispensa a cobrança quando BILLING_ENABLED está desligada', async () => {
     env.BILLING_ENABLED = false;
     repo.tenantCount = 5; // sem cortesia: quem dispensa aqui é a flag de ambiente
-    const result = await service.onboardSaaS(onboardInput);
+    const result = await cadastrar();
     expect(result).toMatchObject({
       success: true,
       tenantId: 't-new',

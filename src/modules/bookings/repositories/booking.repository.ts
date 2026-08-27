@@ -154,6 +154,13 @@ export interface IBookingRepository {
   getServiceDurationById(serviceId: string, tenantId?: string): Promise<number | null>;
   getBarberProfileIdByUser(barberUserId: string, tenantId?: string): Promise<string | null>;
   getBusinessHoursByBarber(barberUserId: string): Promise<TenantSchedule | null>;
+  /** Agendamentos de UM cliente. O filtro por dono é do banco, não da tela. */
+  findByClient(clientId: string, tenantId: string): Promise<BookingWithRelations[]>;
+  /** Só o dono e o status — o bastante para autorizar um cancelamento. */
+  findOwnership(
+    bookingId: string,
+    tenantId: string,
+  ): Promise<{ clientId: string | null; status: BookingStatus; startTime: Date } | null>;
   getScheduleByTenant(tenantId: string): Promise<TenantSchedule | null>;
 
   /**
@@ -290,6 +297,27 @@ export class PrismaBookingRepository implements IBookingRepository {
       basePrice: s.base_price,
       durationMinutes: s.duration_minutes || 30,
     }));
+  }
+
+  async findByClient(clientId: string, tenantId: string): Promise<BookingWithRelations[]> {
+    return prisma.booking.findMany({
+      // `client_id` E `tenant_id` no WHERE: o escopo de dono nunca sai daqui
+      // para a tela decidir. Uma listagem que filtra no frontend já entregou
+      // os dados de todo mundo antes de esconder.
+      where: { client_id: clientId, tenant_id: tenantId },
+      include: BOOKING_FULL_INCLUDE,
+      // Mais recentes primeiro: o cliente abre a página para ver o próximo corte.
+      orderBy: { start_time: 'desc' },
+      take: 50,
+    });
+  }
+
+  async findOwnership(bookingId: string, tenantId: string) {
+    const b = await prisma.booking.findFirst({
+      where: { id: bookingId, tenant_id: tenantId },
+      select: { client_id: true, status: true, start_time: true },
+    });
+    return b ? { clientId: b.client_id, status: b.status, startTime: b.start_time } : null;
   }
 
   async findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null> {

@@ -498,6 +498,23 @@ model Referral {
  * coisas diferentes na mesma tabela porque compartilham todo o ciclo de vida:
  * ativação, prazo e a varredura que expira.
  */
+/**
+ * Por que o desconto existe.
+ *
+ * A tabela nasceu só para indicação, mas o mecanismo — valor, prazo, expiração
+ * e sincronização com o Asaas — serve a qualquer abatimento na mensalidade.
+ * Duplicar isso para a promoção de lançamento significaria manter duas cópias da
+ * mesma regra de expiração, e a segunda é a que ninguém lembra de corrigir.
+ */
+enum DiscountOrigin {
+  /** 10% para quem indicou, por indicação confirmada. */
+  REFERRAL_REWARD
+  /** Bônus em reais de quem entrou por indicação. */
+  REFERRED_BONUS
+  /** Barbearia piloto: as primeiras da promoção de lançamento. */
+  LAUNCH_PILOT
+}
+
 enum ReferralDiscountKind {
   PERCENT
   FIXED
@@ -527,7 +544,13 @@ model ReferralDiscount {
   id           String                 @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   /// Quem recebe o desconto (o indicador).
   tenant_id    String                 @db.Uuid
-  referral_id  String                 @unique @db.Uuid
+  origin       DiscountOrigin         @default(REFERRAL_REWARD)
+  /**
+   * Nulo quando o desconto não vem de indicação (piloto de lançamento).
+   * Segue ÚNICO: uma indicação gera no máximo um desconto para cada lado, e
+   * no Postgres vários NULL não conflitam entre si.
+   */
+  referral_id  String?                @unique @db.Uuid
   status       ReferralDiscountStatus @default(PENDING)
   /// Percentual deste desconto. Gravado (e não constante) para que uma mudança
   /// futura na política não reescreva o que já foi prometido a quem indicou.
@@ -545,7 +568,7 @@ model ReferralDiscount {
   created_at   DateTime               @default(now()) @db.Timestamptz()
 
   tenant   Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
-  referral Referral @relation(fields: [referral_id], references: [id], onDelete: Cascade)
+  referral Referral? @relation(fields: [referral_id], references: [id], onDelete: Cascade)
 
   /// A varredura procura exatamente por isto: ativos cujo prazo acabou.
   @@index([status, expires_at])

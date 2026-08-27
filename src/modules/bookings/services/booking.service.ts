@@ -471,6 +471,57 @@ export class BookingService {
     return { booking, payment: null };
   }
 
+  /** Agendamentos do próprio cliente autenticado. */
+  async listForClient(clientId: string, tenantId: string) {
+    return this.repo.findByClient(clientId, tenantId);
+  }
+
+  /**
+   * Cancelamento feito pelo PRÓPRIO cliente.
+   *
+   * Separado de `updateStatus` de propósito. Aquele é do painel: aceita qualquer
+   * status e confia em quem chamou. Aqui o chamador é anônimo do ponto de vista
+   * do negócio — quem manda o id do agendamento é o navegador do cliente — então
+   * cada regra precisa ser verificada no servidor:
+   *
+   *  - o agendamento tem que ser DELE (id de dono vindo do token, nunca do body);
+   *  - tem que estar em estado cancelável;
+   *  - e não pode já ter acontecido.
+   *
+   * Fora do prazo da política o cancelamento AINDA acontece, e a resposta diz que
+   * foi fora do prazo. Bloquear empurraria o cliente a simplesmente não aparecer,
+   * que é pior para a barbearia: o horário fica preso até o fim.
+   */
+  async cancelAsClient(bookingId: string, clientId: string, tenantId: string) {
+    const dono = await this.repo.findOwnership(bookingId, tenantId);
+
+    // Mesma resposta para "não existe" e "não é seu": responder diferente
+    // transformaria a rota num detector de agendamentos alheios.
+    if (!dono || dono.clientId !== clientId) {
+      throw new AppError("Agendamento não encontrado.", 404);
+    }
+
+    if (dono.status === "CANCELLED") {
+      throw new AppError("Este agendamento já foi cancelado.", 409);
+    }
+    if (dono.status === "COMPLETED" || dono.status === "NO_SHOW") {
+      throw new AppError(
+        "Este atendimento já aconteceu. Fale com a barbearia.",
+        409,
+      );
+    }
+    if (dono.startTime.getTime() <= Date.now()) {
+      throw new AppError(
+        "O horário já passou. Fale com a barbearia.",
+        409,
+      );
+    }
+
+    // Reusa a transição do painel: ela já calcula a política, retém o sinal
+    // quando é tardio e desfaz o que houver a desfazer.
+    return this.updateStatus(bookingId, tenantId, "cancelled");
+  }
+
   /**
    * Atualiza o status. NO_SHOW e CANCELLED têm regras extras (LAN-C5). O retorno
    * inclui withinPolicy/depositForfeited para o chamador saber o efeito, sem

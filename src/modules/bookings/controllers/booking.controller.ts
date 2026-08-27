@@ -175,6 +175,38 @@ export class BookingController {
    * LINHAS da tabela, o expediente da barbearia naquele dia. Quem está ocupado
    * é resolvido pela própria tela, que já tem os agendamentos.
    */
+  /** Agendamentos do próprio cliente autenticado. */
+  getMyBookings = async (req: FastifyRequest, reply: FastifyReply) => {
+    const tenantId = requireTenantId(req);
+    // O dono vem do TOKEN, nunca da query: é o único jeito de a rota não virar
+    // um leitor de agenda alheia com um id chutado.
+    const clientId = requireUserId(req);
+
+    return reply.send(await bookingService.listForClient(clientId, tenantId));
+  };
+
+  /** Cancelamento feito pelo próprio cliente. */
+  cancelMyBooking = async (
+    req: FastifyRequest<{ Params: { bookingId: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const tenantId = requireTenantId(req);
+    const clientId = requireUserId(req);
+
+    const result = await bookingService.cancelAsClient(
+      req.params.bookingId,
+      clientId,
+      tenantId,
+    );
+
+    return reply.send({
+      booking: result.booking,
+      // A tela precisa saber se foi fora do prazo para explicar o sinal retido.
+      withinPolicy: result.withinPolicy,
+      depositForfeited: result.depositForfeited,
+    });
+  };
+
   getDayGrid = async (
     req: FastifyRequest<{ Querystring: { date: string } }>,
     reply: FastifyReply,

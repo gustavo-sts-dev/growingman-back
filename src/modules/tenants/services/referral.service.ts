@@ -1,4 +1,8 @@
-import { ReferralDiscountKind, ReferralDiscountStatus } from '@prisma/client';
+import {
+  DiscountOrigin,
+  ReferralDiscountKind,
+  ReferralDiscountStatus,
+} from '@prisma/client';
 import { addMonths } from 'date-fns';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { AppError } from '../../../shared/errors/AppError';
@@ -172,7 +176,9 @@ export class ReferralService {
       where: {
         tenant_id: referral.referrer_tenant_id,
         status: ReferralDiscountStatus.ACTIVE,
-        kind: ReferralDiscountKind.PERCENT,
+        // Por ORIGEM, não por tipo: o desconto de piloto também é percentual, e
+        // contá-lo aqui roubaria uma das cinco vagas de recompensa.
+        origin: DiscountOrigin.REFERRAL_REWARD,
       },
     });
 
@@ -194,6 +200,41 @@ export class ReferralService {
         },
       }),
     ]);
+  }
+
+  /**
+   * Desconto da barbearia piloto de lançamento.
+   *
+   * Mora nesta tabela, e não em colunas próprias no Tenant, para herdar o que já
+   * funciona aqui: a varredura que expira no prazo e o reajuste da assinatura no
+   * Asaas quando isso acontece. Sem `referral_id` — piloto não veio de indicação.
+   *
+   * Nasce ATIVO com prazo: não disputa a fila das cinco vagas, que é só da
+   * recompensa de quem indica.
+   */
+  async grantLaunchDiscount(
+    tenantId: string,
+    percent: number,
+    meses: number,
+    now: Date = new Date(),
+  ): Promise<void> {
+    // Idempotente: reprocessar o cadastro não pode empilhar dois descontos.
+    const jaTem = await prismaBase.referralDiscount.count({
+      where: { tenant_id: tenantId, origin: DiscountOrigin.LAUNCH_PILOT },
+    });
+    if (jaTem > 0) return;
+
+    await prismaBase.referralDiscount.create({
+      data: {
+        tenant_id: tenantId,
+        origin: DiscountOrigin.LAUNCH_PILOT,
+        kind: ReferralDiscountKind.PERCENT,
+        percent,
+        status: ReferralDiscountStatus.ACTIVE,
+        activated_at: now,
+        expires_at: addMonths(now, meses),
+      },
+    });
   }
 
   /** Descontos valendo AGORA para o tenant, separados por tipo. */
@@ -236,35 +277,37 @@ export class ReferralService {
     const afetados: string[] = [];
 
     /*
-      Bônus em reais vencidos.
+      Descontos SEM fila que venceram: o bônus de quem entrou indicado e o da
+      barbearia piloto.
 
-      Eles não têm fila (é um por barbearia), então não passam por
-      `resolveDiscountQueue` — e sem esta baixa explícita ficariam ATIVOS para
-      sempre, descontando R$ 15 muito depois dos três meses combinados.
+      Nenhum dos dois passa por `resolveDiscountQueue` (não disputam vaga), e sem
+      esta baixa explícita ficariam ATIVOS para sempre — descontando muito depois
+      dos três meses combinados.
     */
-    const fixosVencidos = await prismaBase.referralDiscount.findMany({
+    const semFilaVencidos = await prismaBase.referralDiscount.findMany({
       where: {
-        kind: ReferralDiscountKind.FIXED,
+        origin: { in: [DiscountOrigin.REFERRED_BONUS, DiscountOrigin.LAUNCH_PILOT] },
         status: ReferralDiscountStatus.ACTIVE,
         expires_at: { lte: now },
       },
       select: { id: true, tenant_id: true },
     });
 
-    if (fixosVencidos.length > 0) {
+    if (semFilaVencidos.length > 0) {
       await prismaBase.referralDiscount.updateMany({
-        where: { id: { in: fixosVencidos.map((d) => d.id) } },
+        where: { id: { in: semFilaVencidos.map((d) => d.id) } },
         data: { status: ReferralDiscountStatus.EXPIRED },
       });
-      afetados.push(...fixosVencidos.map((d) => d.tenant_id));
+      afetados.push(...semFilaVencidos.map((d) => d.tenant_id));
     }
 
     for (const { tenant_id } of candidatos) {
-      // A fila é só dos percentuais. O bônus em reais expira sozinho, logo abaixo.
+      // A fila é só da recompensa de indicação. Bônus de quem entrou e desconto
+      // de piloto não têm fila: expiram sozinhos, logo abaixo.
       const doTenant = await prismaBase.referralDiscount.findMany({
         where: {
           tenant_id,
-          kind: ReferralDiscountKind.PERCENT,
+          origin: DiscountOrigin.REFERRAL_REWARD,
           status: { in: [ReferralDiscountStatus.ACTIVE, ReferralDiscountStatus.PENDING] },
         },
         select: { id: true, status: true, expires_at: true, created_at: true },

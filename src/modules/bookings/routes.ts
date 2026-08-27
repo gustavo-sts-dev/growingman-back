@@ -134,6 +134,33 @@ export async function bookingRoutes(app: FastifyInstance) {
     }
   }, blockedSlotController.create as any);
 
+  /*
+    Área do cliente. `authorize(['CLIENT'])` limita quem entra, mas quem é o dono
+    dos dados sai do token dentro do controller — papel diz o que a pessoa pode
+    fazer, não de quem são os agendamentos.
+  */
+  app.get('/my', {
+    onRequest: [app.authenticate, app.authorize(['CLIENT'])],
+    schema: {
+      tags: ['Bookings', 'Customer'],
+      summary: "List the authenticated client's own bookings",
+      security: [{ bearerAuth: [] }]
+    }
+  }, bookingController.getMyBookings as any);
+
+  app.post('/my/:bookingId/cancel', {
+    onRequest: [app.authenticate, app.authorize(['CLIENT'])],
+    config: {
+      // Cancelar é raro e destrutivo; um laço aqui limparia uma agenda inteira.
+      rateLimit: { max: 10, timeWindow: '5 minutes' },
+    },
+    schema: {
+      tags: ['Bookings', 'Customer'],
+      summary: 'Cancel own booking',
+      security: [{ bearerAuth: [] }]
+    }
+  }, bookingController.cancelMyBooking as any);
+
   // Grade de horários do dia (linhas da agenda), derivada do expediente do tenant.
   app.get('/day-grid', {
     onRequest: [app.authenticate, app.authorize(BLOCKED_SLOT_ROLES)],

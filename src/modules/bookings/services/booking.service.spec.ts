@@ -1266,3 +1266,103 @@ describe("BookingService.getDayGrid", () => {
     expect(r).toEqual({ open: false, slots: [], intervalMinutes: 30 });
   });
 });
+
+/**
+ * Cancelamento pelo próprio cliente.
+ *
+ * Quem chama esta rota é o navegador de um cliente, e o id do agendamento vem
+ * de lá. Toda a autorização é do servidor: papel não basta, porque todo cliente
+ * tem o mesmo papel — o que separa um do outro é ser DONO do agendamento.
+ */
+describe("BookingService.cancelAsClient", () => {
+  const BOOKING_ID = "booking-1";
+  const DONO = "cliente-dono";
+  const OUTRO = "cliente-alheio";
+  const amanha = () => new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+  let servico: BookingService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    servico = new BookingService();
+  });
+
+  /*
+    `findOwnership` e `updateStatus` leem pelo MESMO `findFirst`, então um objeto
+    só precisa satisfazer os dois: dono e status para a autorização, e id, data e
+    sinal para a transição.
+  */
+  const primeDono = (over: Record<string, unknown> = {}) => {
+    mockedPrisma.booking.findFirst.mockResolvedValue({
+      id: BOOKING_ID,
+      tenant_id: TENANT_ID,
+      client_id: DONO,
+      status: "CONFIRMED",
+      start_time: amanha(),
+      deposit_paid: 0,
+      ...over,
+    } as any);
+  };
+
+  it("cancela o agendamento do próprio cliente", async () => {
+    primeDono();
+    mockedPrisma.booking.update.mockResolvedValue({ id: BOOKING_ID } as any);
+
+    const r = await servico.cancelAsClient(BOOKING_ID, DONO, TENANT_ID);
+
+    expect(r.booking).toBeDefined();
+    expect(mockedPrisma.booking.update).toHaveBeenCalled();
+  });
+
+  it("NÃO deixa cancelar agendamento de outra pessoa", async () => {
+    // O caso que a rota existe para impedir: id chutado ou copiado.
+    primeDono();
+
+    await expect(
+      servico.cancelAsClient(BOOKING_ID, OUTRO, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 404 });
+
+    expect(mockedPrisma.booking.update).not.toHaveBeenCalled();
+  });
+
+  it("responde 404 igual para inexistente e para alheio", async () => {
+    // Respostas diferentes transformariam a rota num detector de agendamentos
+    // alheios: bastaria varrer ids e ver qual devolve 403 em vez de 404.
+    mockedPrisma.booking.findFirst.mockResolvedValue(null as any);
+    const inexistente = await servico
+      .cancelAsClient(BOOKING_ID, DONO, TENANT_ID)
+      .catch((e) => e);
+
+    primeDono();
+    const alheio = await servico
+      .cancelAsClient(BOOKING_ID, OUTRO, TENANT_ID)
+      .catch((e) => e);
+
+    expect(inexistente.statusCode).toBe(alheio.statusCode);
+    expect(inexistente.message).toBe(alheio.message);
+  });
+
+  it("recusa cancelar o que já aconteceu", async () => {
+    primeDono({ status: "COMPLETED" });
+
+    await expect(
+      servico.cancelAsClient(BOOKING_ID, DONO, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("recusa cancelar duas vezes", async () => {
+    primeDono({ status: "CANCELLED" });
+
+    await expect(
+      servico.cancelAsClient(BOOKING_ID, DONO, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("recusa cancelar horário que já passou", async () => {
+    primeDono({ start_time: new Date(Date.now() - 60_000) });
+
+    await expect(
+      servico.cancelAsClient(BOOKING_ID, DONO, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+});
