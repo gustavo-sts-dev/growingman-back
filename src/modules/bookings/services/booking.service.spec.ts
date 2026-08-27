@@ -36,6 +36,8 @@ vi.mock("../../../shared/plugins/prisma", () => {
       // LAN-C5: updateStatus lê (findFirst) e grava (update) o status.
       findFirst: vi.fn(),
       update: vi.fn(),
+      // Exclusão de cancelado (deleteCancelled).
+      deleteMany: vi.fn(),
     },
     tenant: {
       findUnique: vi.fn(),
@@ -1485,5 +1487,88 @@ describe("BookingService.cancelAsClient", () => {
     await expect(
       servico.cancelAsClient(BOOKING_ID, DONO, TENANT_ID),
     ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+});
+
+describe("BookingService.deleteCancelled", () => {
+  const TENANT_ID = "tenant-del";
+  let servico: BookingService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    servico = new BookingService();
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Exclusão de cancelados. O valor está nas RECUSAS: um delete cru cascateia
+  // Payment (e CommissionLedger via item) e deixa Transaction órfã.
+  // ───────────────────────────────────────────────────────────────────────────
+  const ID = "11111111-1111-1111-1111-111111111111";
+
+  const comAgendamento = (over: any = {}) => {
+    mockedPrisma.booking.findFirst.mockResolvedValue({
+      status: "CANCELLED",
+      deposit_paid: 0,
+      _count: { payments: 0, transactions: 0 },
+      ...over,
+    } as any);
+    mockedPrisma.booking.deleteMany.mockResolvedValue({ count: 1 } as any);
+  };
+
+  it("apaga um cancelado sem resíduo financeiro", async () => {
+    comAgendamento();
+
+    await expect(
+      servico.deleteCancelled(ID, TENANT_ID),
+    ).resolves.toEqual({ id: ID });
+
+    // O recorte por tenant vai no WHERE, não numa checagem em memória.
+    expect(mockedPrisma.booking.deleteMany).toHaveBeenCalledWith({
+      where: { id: ID, tenant_id: TENANT_ID },
+    });
+  });
+
+  it("recusa quem não está cancelado", async () => {
+    comAgendamento({ status: "CONFIRMED" });
+
+    await expect(
+      servico.deleteCancelled(ID, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(mockedPrisma.booking.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("recusa quando houve sinal pago — o comprovante sumiria com o Payment", async () => {
+    comAgendamento({ deposit_paid: 30 });
+
+    await expect(
+      servico.deleteCancelled(ID, TENANT_ID),
+    ).rejects.toThrow(/pagamento registrado/);
+    expect(mockedPrisma.booking.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("recusa quando há pagamento liquidado", async () => {
+    comAgendamento({ _count: { payments: 1, transactions: 0 } });
+
+    await expect(
+      servico.deleteCancelled(ID, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("recusa quando há lançamento no caixa — a linha ficaria órfã", async () => {
+    comAgendamento({ _count: { payments: 0, transactions: 2 } });
+
+    await expect(
+      servico.deleteCancelled(ID, TENANT_ID),
+    ).rejects.toThrow(/lançamento no caixa/);
+  });
+
+  it("404 quando o id é de outra barbearia (mesmo erro de inexistente)", async () => {
+    mockedPrisma.booking.findFirst.mockResolvedValue(null as any);
+
+    await expect(
+      servico.deleteCancelled(ID, TENANT_ID),
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(mockedPrisma.booking.deleteMany).not.toHaveBeenCalled();
   });
 });

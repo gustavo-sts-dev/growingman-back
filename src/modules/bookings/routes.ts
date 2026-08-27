@@ -100,6 +100,25 @@ export async function bookingRoutes(app: FastifyInstance) {
     }
   }, bookingController.updateStatus as any);
 
+  // Excluir de vez um agendamento CANCELADO — a regra de quando isso é
+  // permitido vive no serviço.
+  //
+  // BARBER fica de fora, ao contrário do PATCH de status logo acima: cancelar é
+  // operação do dia a dia e reversível, apagar é definitivo e mexe no histórico
+  // da barbearia inteira.
+  app.delete('/:bookingId', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN', 'RECEPTIONIST'])],
+    config: {
+      rateLimit: { max: 30, timeWindow: '1 minute' },
+    },
+    schema: {
+      tags: ['Bookings'],
+      summary: 'Delete a cancelled booking',
+      params: bookingIdParamSchema,
+      security: [{ bearerAuth: [] }]
+    }
+  }, bookingController.remove as any);
+
   // MVP-S3-2: Checkout / finalização (registra comissão + fidelidade)
   app.post('/:bookingId/checkout', {
     onRequest: [app.authenticate, app.authorize(MANAGEMENT_ROLES)],

@@ -107,6 +107,18 @@ export class BookingController {
     return reply.send(booking);
   };
 
+  remove = async (
+    req: FastifyRequest<{ Params: { bookingId: string } }>,
+    reply: FastifyReply,
+  ) => {
+    // SEC: rota autenticada — o tenant vem SEMPRE do token, como no getById.
+    const tenantId = req.user?.tenantId;
+    if (!tenantId) throw new AppError('Tenant ID é obrigatório', 400);
+
+    await bookingService.deleteCancelled(req.params.bookingId, tenantId);
+    return reply.code(204).send();
+  };
+
   list = async (req: FastifyRequest<{ Querystring: z.infer<typeof bookingFilterSchema> }>, reply: FastifyReply) => {
     const filters = req.query as z.infer<typeof bookingFilterSchema> & {
       barberId?: string;

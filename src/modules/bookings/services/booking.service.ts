@@ -273,6 +273,49 @@ export class BookingService {
   }
 
   /**
+   * Apaga da agenda um agendamento CANCELADO.
+   *
+   * Só cancelados: apagar um confirmado seria desmarcar sem que o cliente
+   * soubesse, e apagar um concluído levaria embora receita já lançada.
+   *
+   * A recusa por resíduo financeiro não é zelo excessivo. O `Payment` cascateia
+   * do `Booking` e o `CommissionLedger` cascateia do item, então um delete cru
+   * leva junto o registro de um sinal que o cliente PAGOU e a barbearia reteve
+   * (ver a regra de `depositForfeited` em updateStatus) — o dinheiro continua na
+   * conta e o comprovante some. Já o `Transaction` é SetNull: sobrevive, mas
+   * órfão, virando uma linha no caixa que ninguém consegue explicar.
+   *
+   * Nesses casos o cancelado fica no histórico, que é o lugar dele.
+   */
+  async deleteCancelled(bookingId: string, tenantId: string) {
+    const info = await this.repo.findDeletionInfo(bookingId, tenantId);
+    if (!info) throw new AppError("Agendamento não encontrado", 404);
+
+    if (info.status !== "CANCELLED") {
+      throw new AppError("Só é possível excluir agendamentos cancelados.", 409);
+    }
+
+    if (info.depositPaid > 0 || info.pagamentosLiquidados > 0) {
+      throw new AppError(
+        "Este agendamento tem pagamento registrado e não pode ser excluído. Ele fica no histórico como comprovante.",
+        409,
+      );
+    }
+
+    if (info.lancamentosNoCaixa > 0) {
+      throw new AppError(
+        "Este agendamento tem lançamento no caixa e não pode ser excluído. Ele fica no histórico para o caixa fechar.",
+        409,
+      );
+    }
+
+    const apagou = await this.repo.deleteBooking(bookingId, tenantId);
+    if (!apagou) throw new AppError("Agendamento não encontrado", 404);
+
+    return { id: bookingId };
+  }
+
+  /**
    * @param options.enforceAdvanceLimit Aplica a janela de MAX_ADVANCE_DAYS e
    *   recusa agendar em dia que a barbearia não abre. As duas regras andam
    *   juntas porque valem para o mesmo público: quem agenda pela página. No

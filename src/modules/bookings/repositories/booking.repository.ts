@@ -179,6 +179,24 @@ export interface IBookingRepository {
     recheck: (tx: BookingTx) => Promise<void>,
   ): Promise<BookingWithRelations>;
 
+  /**
+   * O que pende do agendamento — o bastante para decidir se dá para apagá-lo.
+   *
+   * `null` quando o id não é deste tenant, que é o mesmo que não existir.
+   */
+  findDeletionInfo(
+    bookingId: string,
+    tenantId: string,
+  ): Promise<{
+    status: BookingStatus;
+    depositPaid: number;
+    pagamentosLiquidados: number;
+    lancamentosNoCaixa: number;
+  } | null>;
+
+  /** Apaga o agendamento. O where composto é o recorte por tenant. */
+  deleteBooking(bookingId: string, tenantId: string): Promise<boolean>;
+
   updateStatus(id: string, status: BookingStatus): Promise<Booking>;
   /** NO_SHOW: muda status e incrementa no_show_count do cliente, atomicamente. */
   markNoShow(id: string, clientId: string | null): Promise<Booking>;
@@ -502,6 +520,41 @@ export class PrismaBookingRepository implements IBookingRepository {
         include: BOOKING_FULL_INCLUDE,
       });
     });
+  }
+
+  async findDeletionInfo(bookingId: string, tenantId: string) {
+    const b = await prisma.booking.findFirst({
+      where: { id: bookingId, tenant_id: tenantId },
+      select: {
+        status: true,
+        deposit_paid: true,
+        // PENDING e FAILED ficam de fora de propósito: são tentativas de
+        // pagamento abandonadas, não dinheiro que mudou de mãos. Apagá-las
+        // junto com o agendamento não perde nada.
+        _count: {
+          select: {
+            payments: { where: { status: { in: ['APPROVED', 'REFUNDED'] } } },
+            transactions: true,
+          },
+        },
+      },
+    });
+    if (!b) return null;
+    return {
+      status: b.status,
+      depositPaid: Number(b.deposit_paid),
+      pagamentosLiquidados: b._count.payments,
+      lancamentosNoCaixa: b._count.transactions,
+    };
+  }
+
+  async deleteBooking(bookingId: string, tenantId: string): Promise<boolean> {
+    // SEC: `deleteMany` e não `delete`. `delete` exige where único — aqui só o
+    // id — e apagaria o agendamento de outra barbearia com o id certo.
+    const { count } = await prisma.booking.deleteMany({
+      where: { id: bookingId, tenant_id: tenantId },
+    });
+    return count > 0;
   }
 
   async updateStatus(id: string, status: BookingStatus): Promise<Booking> {
