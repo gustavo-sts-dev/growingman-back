@@ -65,6 +65,14 @@ export class BookingController {
 
     const booking = await bookingService.create(tenantId, req.body, {
       enforceAdvanceLimit: !doPainel,
+      // Encaixe é decisão de quem está no balcão, não de quem agenda pelo link:
+      // exigir a sessão do painel impede que um POST direto na rota pública
+      // marque em cima de um horário já ocupado só mandando `encaixe: true`.
+      allowOverlap: doPainel && req.body.encaixe === true,
+      // Mesmo raciocínio: sem telefone só no balcão. Na página pública ele é a
+      // identidade do cliente, e um agendamento sem contato ali é um cliente
+      // que ninguém consegue lembrar, confirmar nem reconhecer na volta.
+      requirePhone: !doPainel,
     });
     return reply.code(201).send(booking);
   };

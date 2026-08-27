@@ -450,6 +450,127 @@ describe("BookingService", () => {
       expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
     });
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // Encaixe. Sobrepor é o objetivo, não o acidente: o teste acima prova que
+    // 409 continua sendo a resposta padrão, e estes provam que `allowOverlap`
+    // é a única coisa que muda isso.
+    // ─────────────────────────────────────────────────────────────────────────
+    describe("encaixe (allowOverlap)", () => {
+      const comAgendaOcupada = () => {
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
+        mockedPrisma.user.findFirst.mockImplementation((args: any) => {
+          if (args?.where?.role === "BARBER")
+            return Promise.resolve(mockBarber) as any;
+          return Promise.resolve(null) as any;
+        });
+        mockedPrisma.user.create.mockResolvedValue({
+          id: "customer-id",
+          name: validData.customerName,
+        } as any);
+        mockedPrisma.booking.create.mockResolvedValue({ id: "b1", items: [] } as any);
+      };
+
+      it("cria em cima de um horário JÁ OCUPADO", async () => {
+        comAgendaOcupada();
+        mockedPrisma.bookingItem.findMany.mockResolvedValue([
+          bookingItemAt("14:00", "14:30", "Other Client"),
+        ] as any);
+
+        await expect(
+          bookingService.create(TENANT_ID, validData as any, { allowOverlap: true }),
+        ).resolves.toBeTruthy();
+        expect(mockedPrisma.booking.create).toHaveBeenCalledTimes(1);
+      });
+
+      it("cria em cima de um horário BLOQUEADO (dono trabalhando no intervalo)", async () => {
+        comAgendaOcupada();
+        mockedPrisma.bookingItem.findMany.mockResolvedValue([] as any);
+        mockedBlockedSlotRepository.findByBarberAndDate.mockResolvedValue([
+          { start_time: "14:00", end_time: "15:00", reason: "Almoço" },
+        ] as any);
+
+        await expect(
+          bookingService.create(TENANT_ID, validData as any, { allowOverlap: true }),
+        ).resolves.toBeTruthy();
+      });
+
+      it("sem a opção, o conflito VALE (fail-closed)", async () => {
+        comAgendaOcupada();
+        mockedPrisma.bookingItem.findMany.mockResolvedValue([
+          bookingItemAt("14:00", "14:30", "Other Client"),
+        ] as any);
+
+        await expect(
+          bookingService.create(TENANT_ID, validData as any),
+        ).rejects.toMatchObject({ statusCode: 409 });
+      });
+    });
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Cliente sem telefone (encaixe de balcão).
+    // ─────────────────────────────────────────────────────────────────────────
+    describe("cliente sem telefone", () => {
+      const semTelefone = () => {
+        const { customerPhone, ...resto } = validData as any;
+        return resto;
+      };
+
+      it("a página pública CONTINUA exigindo telefone (fail-closed)", async () => {
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
+        mockedPrisma.user.findFirst.mockResolvedValue(mockBarber as any);
+
+        // Sem opções = sem sessão de painel. O telefone é a identidade do
+        // cliente na página pública: lembrete, PIN e reconhecimento dependem dele.
+        await expect(
+          bookingService.create(TENANT_ID, semTelefone()),
+        ).rejects.toMatchObject({ statusCode: 400 });
+        expect(mockedPrisma.user.create).not.toHaveBeenCalled();
+      });
+
+      it("cria o cliente com phone NULL, não com string vazia", async () => {
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
+        mockedPrisma.user.findFirst.mockImplementation((args: any) => {
+          if (args?.where?.role === "BARBER")
+            return Promise.resolve(mockBarber) as any;
+          return Promise.resolve(null) as any;
+        });
+        mockedPrisma.user.create.mockResolvedValue({ id: "c1", name: "X" } as any);
+        mockedPrisma.booking.create.mockResolvedValue({ id: "b1", items: [] } as any);
+
+        await bookingService.create(TENANT_ID, semTelefone(), {
+          requirePhone: false,
+        });
+
+        expect(mockedPrisma.user.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            data: expect.objectContaining({ phone: null }),
+          }),
+        );
+      });
+
+      it("não procura cliente existente quando não há telefone", async () => {
+        // Buscar por telefone indefinido devolveria o primeiro sem telefone do
+        // tenant — dois "João" de balcão viravam o mesmo cadastro.
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
+        mockedPrisma.user.findFirst.mockImplementation((args: any) => {
+          if (args?.where?.role === "BARBER")
+            return Promise.resolve(mockBarber) as any;
+          return Promise.resolve(null) as any;
+        });
+        mockedPrisma.user.create.mockResolvedValue({ id: "c1", name: "X" } as any);
+        mockedPrisma.booking.create.mockResolvedValue({ id: "b1", items: [] } as any);
+
+        await bookingService.create(TENANT_ID, semTelefone(), {
+          requirePhone: false,
+        });
+
+        const buscasDeCliente = mockedPrisma.user.findFirst.mock.calls.filter(
+          ([args]: any) => args?.where?.role !== "BARBER",
+        );
+        expect(buscasDeCliente).toHaveLength(0);
+      });
+    });
+
     // V1-S6-0 / LAN-B5: sobreposição parcial. Existente 13:45–14:15 vs. novo 14:00–14:30.
     // A checagem unificada (getBusyIntervals + intervalsOverlap em minutos do dia BR)
     // detecta a sobreposição mesmo quando o existente COMEÇA antes do novo agendamento.

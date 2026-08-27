@@ -1,6 +1,8 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { crmService } from '../services/crm.service';
 import { requireTenantId } from '../../../shared/utils/require-tenant';
+import { updateClientSchema } from '../schemas/crm.schema';
+import { z } from 'zod';
 
 export class CrmController {
   async listClients(
@@ -22,6 +24,26 @@ export class CrmController {
     reply.header('X-Limit', String(pagination.limit));
 
     return reply.send({ clients });
+  }
+
+  async updateClient(
+    req: FastifyRequest<{
+      Params: { clientId: string };
+      Body: z.infer<typeof updateClientSchema>;
+    }>,
+    reply: FastifyReply,
+  ) {
+    // SEC: o tenant vem do token, nunca do corpo ou da URL. É o que impede
+    // editar o cliente de outra barbearia mandando o id certo.
+    const tenantId = requireTenantId(req);
+
+    const cliente = await crmService.updateClient(tenantId, req.params.clientId, {
+      name: req.body.name,
+      phone: req.body.phone ?? null,
+      email: req.body.email ?? null,
+    });
+
+    return reply.send(cliente);
   }
 }
 

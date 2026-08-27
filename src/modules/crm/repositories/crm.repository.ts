@@ -4,7 +4,7 @@ import { prisma } from '../../../shared/plugins/prisma';
 export interface CrmClientRow {
   id: string;
   name: string;
-  phone: string;
+  phone: string | null;
   email: string | null;
   fidelity_points: number;
   no_show_count: number;
@@ -21,8 +21,19 @@ export interface Paginated<T> {
  * ABSTRAÇÃO de acesso a dados de CRM (DIP). Encapsula a consulta paginada de
  * clientes e a subquery do último agendamento — o serviço não conhece Prisma.
  */
+export interface UpdateClientData {
+  name: string;
+  /** `null` apaga o telefone; `undefined` não é aceito aqui (ver controller). */
+  phone: string | null;
+  email: string | null;
+}
+
 export interface ICrmRepository {
   listClients(tenantId: string, skip: number, take: number): Promise<Paginated<CrmClientRow>>;
+  /** @returns `false` quando nada foi atualizado (id inexistente ou de outro tenant). */
+  updateClient(tenantId: string, clientId: string, data: UpdateClientData): Promise<boolean>;
+  /** Outro cliente DESTE tenant já usa este telefone? */
+  phoneTakenByOther(tenantId: string, clientId: string, phone: string): Promise<boolean>;
 }
 
 export class PrismaCrmRepository implements ICrmRepository {
@@ -68,6 +79,38 @@ export class PrismaCrmRepository implements ICrmRepository {
       })),
       total,
     };
+  }
+
+  /**
+   * SEC: `updateMany` em vez de `update`.
+   *
+   * `update` exige um where ÚNICO, o que aqui seria só o `id` — e um id de outra
+   * barbearia (ou de um administrador desta) passaria. O where composto abaixo
+   * é a garantia: dentro do tenant E com papel CLIENT. Sem o `role`, esta tela
+   * de CRM viraria um jeito de reescrever nome e telefone do dono da conta.
+   */
+  async updateClient(
+    tenantId: string,
+    clientId: string,
+    data: UpdateClientData,
+  ): Promise<boolean> {
+    const { count } = await prisma.user.updateMany({
+      where: { id: clientId, tenant_id: tenantId, role: 'CLIENT' },
+      data: { name: data.name, phone: data.phone, email: data.email },
+    });
+    return count > 0;
+  }
+
+  async phoneTakenByOther(
+    tenantId: string,
+    clientId: string,
+    phone: string,
+  ): Promise<boolean> {
+    const outro = await prisma.user.findFirst({
+      where: { tenant_id: tenantId, phone, id: { not: clientId } },
+      select: { id: true },
+    });
+    return outro !== null;
   }
 }
 

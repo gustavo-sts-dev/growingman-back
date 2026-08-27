@@ -1,14 +1,32 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CrmService } from './crm.service';
-import { ICrmRepository, CrmClientRow, Paginated } from '../repositories/crm.repository';
+import {
+  ICrmRepository,
+  CrmClientRow,
+  Paginated,
+  UpdateClientData,
+} from '../repositories/crm.repository';
 
 class InMemoryCrmRepository implements ICrmRepository {
   clients: CrmClientRow[] = [];
   lastCall?: { skip: number; take: number };
 
+  updated?: { clientId: string; data: UpdateClientData };
+  telefonesDeOutros = new Set<string>();
+
   async listClients(_tenantId: string, skip: number, take: number): Promise<Paginated<CrmClientRow>> {
     this.lastCall = { skip, take };
     return { rows: this.clients.slice(skip, skip + take), total: this.clients.length };
+  }
+
+  async updateClient(_tenantId: string, clientId: string, data: UpdateClientData) {
+    if (!this.clients.some((c) => c.id === clientId)) return false;
+    this.updated = { clientId, data };
+    return true;
+  }
+
+  async phoneTakenByOther(_tenantId: string, _clientId: string, phone: string) {
+    return this.telefonesDeOutros.has(phone);
   }
 }
 
@@ -68,5 +86,53 @@ describe('CrmService (repositório em memória — sem Prisma)', () => {
     repo.clients = Array.from({ length: 120 }, (_, i) => makeClient({ id: `c${i}` }));
     const { pagination } = await service.listClients('t1', { page: 2, limit: 50 });
     expect(pagination).toEqual({ page: 2, limit: 50, total: 120, totalPages: 3 });
+  });
+
+  describe('updateClient', () => {
+    beforeEach(() => {
+      repo.clients = [makeClient({ id: 'c1' })];
+    });
+
+    it('grava nome, telefone e e-mail sem os espaços das pontas', async () => {
+      await service.updateClient('t1', 'c1', {
+        name: '  Ana Paula  ',
+        phone: ' 11988887777 ',
+        email: ' ana@x.com ',
+      });
+      expect(repo.updated?.data).toEqual({
+        name: 'Ana Paula',
+        phone: '11988887777',
+        email: 'ana@x.com',
+      });
+    });
+
+    it('campo vazio vira NULL, não string vazia', async () => {
+      // Duas strings vazias colidiriam no índice @@unique([tenant_id, phone]);
+      // dois NULLs convivem. É a diferença entre "sem telefone" e "telefone ''".
+      await service.updateClient('t1', 'c1', { name: 'Ana', phone: '', email: '   ' });
+      expect(repo.updated?.data.phone).toBeNull();
+      expect(repo.updated?.data.email).toBeNull();
+    });
+
+    it('recusa telefone que já é de outro cliente (409, não 500 do banco)', async () => {
+      repo.telefonesDeOutros.add('11977776666');
+      await expect(
+        service.updateClient('t1', 'c1', { name: 'Ana', phone: '11977776666', email: null }),
+      ).rejects.toMatchObject({ statusCode: 409 });
+      expect(repo.updated).toBeUndefined();
+    });
+
+    it('apagar o telefone não dispara a checagem de duplicidade', async () => {
+      repo.telefonesDeOutros.add('');
+      await expect(
+        service.updateClient('t1', 'c1', { name: 'Ana', phone: '', email: null }),
+      ).resolves.toMatchObject({ phone: null });
+    });
+
+    it('404 quando o id não existe neste tenant', async () => {
+      await expect(
+        service.updateClient('t1', 'fantasma', { name: 'Ana', phone: null, email: null }),
+      ).rejects.toMatchObject({ statusCode: 404 });
+    });
   });
 });

@@ -76,6 +76,15 @@ export const createBookingSchema = z
     time: z.string().regex(/^\d{2}:\d{2}$/, 'Invalid time HH:MM'),
     notes: z.string().max(500).optional(),
     /**
+     * Encaixe: o atendimento entra fora da grade, podendo sobrepor outro.
+     *
+     * É a diferença entre "escolher um horário livre" e "espremer alguém que
+     * chegou". Só o painel pode pedir isso — o controller confere a sessão —,
+     * porque quem sobrepõe assume a consequência de dois clientes no mesmo
+     * horário. Vindo da página pública, o campo é ignorado.
+     */
+    encaixe: z.boolean().optional(),
+    /**
      * Produtos que o cliente leva junto. Cada id entra uma vez — quantidade por
      * item não existe nesta tela, e aceitar duplicata aqui cobraria duas vezes
      * sem que o cliente tivesse pedido duas.
@@ -98,10 +107,13 @@ export const createBookingSchema = z
 
     if (data.clientId) return;
 
-    if (!data.customerName || !data.customerPhone) {
+    // O nome continua obrigatório: sem ele o agendamento não identifica
+    // ninguém na agenda. O telefone virou opcional — quem chega no balcão sem
+    // deixar contato ainda precisa aparecer no dia do barbeiro.
+    if (!data.customerName) {
       ctx.addIssue({
         code: 'custom',
-        message: 'Informe o cliente (clientId) ou nome e telefone.',
+        message: 'Informe o cliente (clientId) ou o nome.',
         path: ['clientId'],
       });
     }

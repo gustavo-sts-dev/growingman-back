@@ -280,11 +280,25 @@ export class BookingService {
    *   Padrão `true` (fail-closed): quem pode dispensar precisa dizer que pode.
    *   O painel dispensa — lá a data do agendamento é a data que a recepção está
    *   navegando na agenda, e limitar isso quebraria o uso normal do dono.
+   * @param options.requirePhone Exige telefone de quem ainda não tem cadastro.
+   *   Vale para a página pública, onde o telefone É o cliente: é por ele que o
+   *   lembrete chega, que o nome é reconhecido na próxima vez e que se entra em
+   *   "Meus agendamentos". O painel dispensa porque quem atende no balcão está
+   *   olhando para a pessoa. Padrão `true`, como as demais.
+   * @param options.allowOverlap Encaixe: aceita sobrepor um horário ocupado.
+   *   É a única forma de espremer quem chegou sem hora marcada entre dois
+   *   atendimentos. Também `false` por padrão — sobreposição acidental na
+   *   página pública é exatamente o que a checagem de conflito existe para
+   *   impedir; aqui ela é dispensada porque alguém decidiu dispensá-la.
    */
   async create(
     tenantId: string,
     data: z.infer<typeof createBookingSchema>,
-    options: { enforceAdvanceLimit?: boolean } = {},
+    options: {
+      enforceAdvanceLimit?: boolean;
+      allowOverlap?: boolean;
+      requirePhone?: boolean;
+    } = {},
   ) {
     // PERF: as buscas iniciais são independentes → Promise.all.
     // O cliente vem por UM dos dois caminhos: `clientId` (o painel escolheu alguém
@@ -297,9 +311,14 @@ export class BookingService {
       this.repo.findServicesByIds(serviceIds, tenantId),
       this.repo.findProductsByIds(productIds, tenantId),
       this.repo.findBarberById(data.barberId, tenantId),
+      // Sem clientId e sem telefone não há por onde reconhecer alguém: dois
+      // "João" no balcão são duas pessoas até prova em contrário. Procurar por
+      // nome juntaria clientes distintos num cadastro só.
       data.clientId
         ? this.repo.findClientById(data.clientId, tenantId)
-        : this.repo.findClientByPhone(data.customerPhone!, tenantId),
+        : data.customerPhone
+          ? this.repo.findClientByPhone(data.customerPhone, tenantId)
+          : null,
     ]);
 
     // Compara a CONTAGEM, não só "achou algum": pedir três serviços e receber
@@ -329,6 +348,10 @@ export class BookingService {
       throw new AppError("Cliente não encontrado", 404);
     }
 
+    if ((options.requirePhone ?? true) && !data.clientId && !data.customerPhone) {
+      throw new AppError("Informe o telefone para agendar.", 400);
+    }
+
     // O telefone é a identidade do cliente (findClientByPhone). O nome é apenas
     // um rótulo corrigível: se o cadastro existe mas veio um nome diferente, o
     // informado agora vence — antes ele era descartado em silêncio e o booking
@@ -344,7 +367,7 @@ export class BookingService {
       client = await this.repo.createClient(
         tenantId,
         data.customerName!,
-        data.customerPhone!,
+        data.customerPhone ?? null,
       );
     }
 
@@ -416,8 +439,16 @@ export class BookingService {
       );
     };
 
+    // No encaixe a checagem inteira é dispensada — inclusive contra bloqueios.
+    // Sobrepor é o objetivo declarado, e um encaixe no meio do almoço é o dono
+    // decidindo trabalhar no intervalo dele. A regra continua de pé para todo o
+    // resto: `allowOverlap` só chega aqui vindo do painel, com sessão conferida.
+    const conflitoImporta = !options.allowOverlap;
+
     // Pré-checagem fora da transação (feedback rápido / caminho comum).
-    assertFree(await this.getBusyIntervals(barber.barberProfileId, startTime));
+    if (conflitoImporta) {
+      assertFree(await this.getBusyIntervals(barber.barberProfileId, startTime));
+    }
 
     // LAN-C2: recheck de conflito + create numa $transaction (encurta a janela de
     // corrida). A REGRA de conflito é injetada; a transação vive no repositório.
@@ -452,6 +483,7 @@ export class BookingService {
         ],
       },
       async (tx) => {
+        if (!conflitoImporta) return;
         assertFree(
           await this.getBusyIntervals(barber.barberProfileId, startTime, tx),
         );

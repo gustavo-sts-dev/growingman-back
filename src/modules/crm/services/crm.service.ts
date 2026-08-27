@@ -1,4 +1,10 @@
-import { ICrmRepository, crmRepository, CrmClientRow } from '../repositories/crm.repository';
+import {
+  ICrmRepository,
+  crmRepository,
+  CrmClientRow,
+  UpdateClientData,
+} from '../repositories/crm.repository';
+import { AppError } from '../../../shared/errors/AppError';
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
@@ -34,6 +40,32 @@ export class CrmService {
         totalPages: Math.max(Math.ceil(total / limit), 1),
       },
     };
+  }
+
+  /**
+   * Corrige o cadastro de um cliente.
+   *
+   * O telefone é a identidade do cliente no sistema (login por PIN, busca no
+   * agendamento), então trocá-lo tem consequência real e a colisão precisa
+   * virar mensagem, não erro de banco: sem esta checagem, dois cadastros com o
+   * mesmo número estouram a restrição @@unique([tenant_id, phone]) como 500.
+   */
+  async updateClient(tenantId: string, clientId: string, data: UpdateClientData) {
+    const name = data.name.trim();
+    // String vazia vinda de um input não é "sem alteração", é "apagou o campo".
+    // Guardar '' faria o telefone existir e não valer nada — e, pior, dois
+    // clientes com '' colidiriam no índice único, coisa que NULL não faz.
+    const phone = data.phone?.trim() || null;
+    const email = data.email?.trim() || null;
+
+    if (phone && (await this.repo.phoneTakenByOther(tenantId, clientId, phone))) {
+      throw new AppError('Já existe um cliente com este telefone.', 409);
+    }
+
+    const ok = await this.repo.updateClient(tenantId, clientId, { name, phone, email });
+    if (!ok) throw new AppError('Cliente não encontrado', 404);
+
+    return { id: clientId, name, phone, email };
   }
 
   /** Monta o DTO do cliente com a métrica de "dias ausente". */

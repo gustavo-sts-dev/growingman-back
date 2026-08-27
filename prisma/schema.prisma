@@ -226,7 +226,9 @@ model User {
   tenant_id          String    @db.Uuid
   role               Role
   name               String    @db.VarChar(255)
-  phone              String    @db.VarChar(20)
+  /// Opcional: encaixe de balcão pode não ter telefone. Continua sendo a
+  /// identidade de quem tem um (findClientByPhone, login por PIN).
+  phone              String?   @db.VarChar(20)
   email              String?   @db.VarChar(255)
   password_hash      String?   @db.VarChar(255)
   /// Momento em que o titular CONSENTIU de fato, para as finalidades em que o

@@ -147,7 +147,7 @@ export interface IBookingRepository {
   findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null>;
   findClientById(clientId: string, tenantId: string): Promise<FoundClient | null>;
   findClientByPhone(phone: string, tenantId: string): Promise<FoundClient | null>;
-  createClient(tenantId: string, name: string, phone: string): Promise<FoundClient>;
+  createClient(tenantId: string, name: string, phone: string | null): Promise<FoundClient>;
   /** O telefone é a identidade; o nome é corrigível. Mantém o cadastro em dia. */
   updateClientName(clientId: string, name: string): Promise<void>;
 
@@ -351,7 +351,11 @@ export class PrismaBookingRepository implements IBookingRepository {
     return c ? { id: c.id, email: c.email, name: c.name } : null;
   }
 
-  async createClient(tenantId: string, name: string, phone: string): Promise<FoundClient> {
+  async createClient(
+    tenantId: string,
+    name: string,
+    phone: string | null,
+  ): Promise<FoundClient> {
     const c = await prisma.user.create({
       // LGPD: sem `lgpd_consent_at` — ver user.repository.createClient. Agendar
       // é execução de contrato (Art. 7º, V), não consentimento.
