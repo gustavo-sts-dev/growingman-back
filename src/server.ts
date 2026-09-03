@@ -10,6 +10,7 @@ import {
   startSubscriptionSweep,
   stopSubscriptionSweep,
 } from './modules/tenants/jobs/subscription-sweep.job';
+import { setVapid } from './modules/push/push.service';
 
 let shuttingDown = false;
 
@@ -63,6 +64,10 @@ async function main() {
     // Suspende quem passou da carência. Não depende de Redis: é um intervalo no
     // próprio processo, porque o fim da tolerância é tempo passando, não evento.
     startSubscriptionSweep(app.log);
+
+    // Configura o VAPID para as notificações push do painel. No-op com aviso se
+    // as chaves faltarem — push é acessório e não pode impedir o boot.
+    setVapid(app.log);
   } catch (error) {
     app.log.fatal(error, 'Server failed to start');
     await prismaBase.$disconnect();

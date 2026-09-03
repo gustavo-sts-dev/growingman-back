@@ -214,6 +214,7 @@ model Tenant {
   referrals_made      Referral[] @relation("ReferrerTenant")
   referral_received   Referral?  @relation("ReferredTenant")
   referral_discounts  ReferralDiscount[]
+  push_subscriptions  PushSubscription[]
 
   @@index([slug])
   @@index([custom_domain])
@@ -258,6 +259,7 @@ model User {
   tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
   barber_profile BarberProfile?
   bookings       Booking[] // Como cliente
+  push_subscriptions PushSubscription[] // Inscrições Web Push (painel PWA)
 
   @@unique([tenant_id, phone])
   @@index([tenant_id])
@@ -580,4 +582,30 @@ model ReferralDiscount {
   /// A varredura procura exatamente por isto: ativos cujo prazo acabou.
   @@index([status, expires_at])
   @@index([tenant_id, status])
+}
+
+/// Inscrição Web Push de um navegador/dispositivo do painel (admin ou barbeiro).
+/// Uma linha por (usuário, navegador): a mesma pessoa em celular e desktop tem
+/// duas. O disparo de agendamento manda a notificação para todas as linhas dos
+/// destinatários (barbeiro do horário + admins do tenant).
+model PushSubscription {
+  id         String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  user_id    String   @db.Uuid
+  /// Identifica a inscrição no push service do navegador. ÚNICO globalmente:
+  /// o mesmo endpoint reinscrito (troca de chaves) faz upsert em vez de duplicar.
+  endpoint   String   @unique @db.Text
+  /// Chave pública do cliente e segredo de autenticação, exigidos pelo protocolo
+  /// Web Push para cifrar o payload. Sem os dois o envio é recusado.
+  p256dh     String   @db.Text
+  auth       String   @db.Text
+  /// Diagnóstico: de qual navegador/aparelho veio a inscrição.
+  user_agent String?  @db.VarChar(512)
+  created_at DateTime @default(now()) @db.Timestamptz()
+
+  user   User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@index([tenant_id])
+  @@index([user_id])
 }

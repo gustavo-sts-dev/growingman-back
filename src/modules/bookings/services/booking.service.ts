@@ -31,6 +31,10 @@ import {
   scheduleBookingReminder,
   cancelBookingReminder,
 } from "../jobs/booking-reminder.job";
+import {
+  notifyBookingCreated,
+  notifyBookingCancelledByClient,
+} from "../../push/booking-push";
 
 // V1-S6 / LAN-B5: fonte ÚNICA da noção de "ocupado" na agenda de um barbeiro num dia.
 // Um intervalo ocupado é expresso em MINUTOS DO DIA no fuso da barbearia
@@ -557,6 +561,10 @@ export class BookingService {
       startTime,
     });
 
+    // Push para a EQUIPE (barbeiro do horário + admins). `void`: best-effort,
+    // não bloqueia a resposta nem quebra o agendamento — a função engole falhas.
+    void notifyBookingCreated(booking.id, tenantId);
+
     // Reservar não cobra: o pagamento nasce somente no fechamento do atendimento.
     return { booking, payment: null };
   }
@@ -609,7 +617,14 @@ export class BookingService {
 
     // Reusa a transição do painel: ela já calcula a política, retém o sinal
     // quando é tardio e desfaz o que houver a desfazer.
-    return this.updateStatus(bookingId, tenantId, "cancelled");
+    const result = await this.updateStatus(bookingId, tenantId, "cancelled");
+
+    // Push para a equipe. Fica AQUI, e não no genérico `updateStatus`, porque
+    // quem cancela é o cliente — cancelamento feito no painel não deve avisar
+    // quem o fez. `void`: best-effort, não afeta a resposta ao cliente.
+    void notifyBookingCancelledByClient(bookingId, tenantId);
+
+    return result;
   }
 
   /**

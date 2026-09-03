@@ -119,6 +119,17 @@ const envSchema = z.object({
   S3_SECRET_KEY: optionalString,
   S3_BUCKET: z.string().default("growingman-uploads"),
   S3_PUBLIC_URL: z.string().default("http://localhost:9000"),
+  // ── Web Push (VAPID) — notificações de agendamento no painel PWA ──
+  // Opcionais de propósito: sem as duas chaves o envio de push fica desligado e
+  // isso é registrado no log (ver push.service.ts), do mesmo jeito que o Redis
+  // ausente desliga os lembretes — nunca derruba o boot. Gerar o par uma vez com
+  // `npx web-push generate-vapid-keys`; a pública precisa bater com a
+  // NEXT_PUBLIC_VAPID_PUBLIC_KEY do frontend.
+  VAPID_PUBLIC_KEY: optionalString,
+  VAPID_PRIVATE_KEY: optionalString,
+  // Exigido pelo protocolo: um contato (mailto:) do responsável pelo app, que o
+  // push service usa se precisar reportar abuso. Tem default para dev.
+  VAPID_SUBJECT: z.string().default("mailto:contato@growingman.space"),
 }).superRefine((values, context) => {
   const billingEnabled = values.BILLING_ENABLED ?? values.NODE_ENV === "production";
 
