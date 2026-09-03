@@ -1,4 +1,5 @@
 import { Booking, BookingStatus, Prisma } from '@prisma/client';
+import { EH_BARBEIRO } from '../../../shared/utils/barber-scope';
 import { prisma, prismaBase, ExtendedPrismaClient } from '../../../shared/plugins/prisma';
 import { getBrazilianDayStart, getBrazilianDayEnd } from '../../../shared/utils/timezone';
 import { mercadoPagoOAuthService } from '../../payments/services/mercadopago-oauth.service';
@@ -341,7 +342,7 @@ export class PrismaBookingRepository implements IBookingRepository {
 
   async findBarberById(barberId: string, tenantId: string): Promise<FoundBarber | null> {
     const barber = await prisma.user.findFirst({
-      where: { id: barberId, tenant_id: tenantId, role: 'BARBER' },
+      where: { id: barberId, tenant_id: tenantId, ...EH_BARBEIRO },
       include: { barber_profile: true },
     });
     if (!barber || !barber.barber_profile) return null;
@@ -404,7 +405,7 @@ export class PrismaBookingRepository implements IBookingRepository {
    */
   async getTenantIdByBarberUser(barberUserId: string): Promise<string | null> {
     const barber = await prismaBase.user.findFirst({
-      where: { id: barberUserId, role: 'BARBER' },
+      where: { id: barberUserId, ...EH_BARBEIRO },
       select: { tenant_id: true },
     });
     return barber?.tenant_id ?? null;
@@ -412,7 +413,7 @@ export class PrismaBookingRepository implements IBookingRepository {
 
   async getBarberProfileIdByUser(barberUserId: string, tenantId?: string): Promise<string | null> {
     const barber = await prisma.user.findFirst({
-      where: { id: barberUserId, role: 'BARBER', ...(tenantId ? { tenant_id: tenantId } : {}) },
+      where: { id: barberUserId, ...EH_BARBEIRO, ...(tenantId ? { tenant_id: tenantId } : {}) },
       include: { barber_profile: true },
     });
     return barber?.barber_profile?.id ?? null;
@@ -420,7 +421,7 @@ export class PrismaBookingRepository implements IBookingRepository {
 
   async getBusinessHoursByBarber(barberUserId: string): Promise<TenantSchedule | null> {
     const barber = await prisma.user.findFirst({
-      where: { id: barberUserId, role: 'BARBER' },
+      where: { id: barberUserId, ...EH_BARBEIRO },
       select: {
         tenant: {
           select: {

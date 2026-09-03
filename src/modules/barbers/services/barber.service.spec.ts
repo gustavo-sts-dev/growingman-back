@@ -32,6 +32,12 @@ class InMemoryBarberRepository implements IBarberRepository {
   history = new Map<string, number>();
   globalRate = 30;
   statItems: BarberStatItem[] = [];
+  /** Ids que passaram pelo hard-delete (apagar a conta), para asserção. */
+  hardDeletedIds: string[] = [];
+  /** `tenantId:userId` de quem é TENANT_ADMIN. O fake não modela mais papéis. */
+  owners = new Set<string>();
+  /** Contas SEM perfil de barbeiro — de onde sai o dono que passa a atender. */
+  contas = new Map<string, { name: string; email: string | null; phone: string }>();
   private seq = 1;
 
   async findMany(tenantId: string, filters: BarberListFilters): Promise<BarberWithProfile[]> {
@@ -96,9 +102,49 @@ class InMemoryBarberRepository implements IBarberRepository {
     if (b?.barber_profile) b.barber_profile.is_active = false;
   }
   async hardDelete(id: string): Promise<void> {
+    // Registrado para os testes do dono: apagar a CONTA dele é justamente o que
+    // não pode acontecer quando ele só quer parar de atender.
+    this.hardDeletedIds.push(id);
     this.barbers = this.barbers.filter((b) => b.id !== id);
   }
+
+  async isTenantAdmin(userId: string, tenantId: string): Promise<boolean> {
+    return this.owners.has(`${tenantId}:${userId}`);
+  }
+
+  async createProfileFor(data: {
+    userId: string;
+    tenantId: string;
+    commissionRate?: number;
+  }): Promise<BarberWithProfile> {
+    const conta = this.contas.get(data.userId) ?? {
+      name: 'Dono da Barbearia',
+      email: 'dono@example.com',
+      phone: '11900000000',
+    };
+    const b: FakeBarber = {
+      id: data.userId,
+      tenant_id: data.tenantId,
+      name: conta.name,
+      email: conta.email,
+      phone: conta.phone,
+      barber_profile: {
+        is_active: true,
+        default_commission_rate: data.commissionRate ?? null,
+        avatar_url: null,
+      },
+    };
+    this.barbers.push(b);
+    return b as unknown as BarberWithProfile;
+  }
+
+  async deleteProfileOnly(userId: string, tenantId: string): Promise<void> {
+    this.barbers = this.barbers.filter(
+      (b) => !(b.id === userId && b.tenant_id === tenantId),
+    );
+  }
 }
+
 
 const TENANT = 'tenant-1';
 const baseCreate = {
@@ -225,5 +271,85 @@ describe('BarberService (repositório em memória — sem Prisma)', () => {
     expect(stats.totalRevenue).toBe(140); // 100 + 40
     // 100*0.5 + 40*0.5 (rate null → cai na do profile = 50) = 70
     expect(stats.estimatedCommission).toBe(70);
+  });
+
+  describe('o dono também atende', () => {
+    const DONO = 'user-dono';
+
+    beforeEach(() => {
+      repo.owners.add(`${TENANT}:${DONO}`);
+      repo.contas.set(DONO, {
+        name: 'Gustavo (dono)',
+        email: 'dono@example.com',
+        phone: '11900000000',
+      });
+    });
+
+    it('cria o perfil na conta que ele JÁ tem, sem abrir um segundo cadastro', async () => {
+      const dto = await service.enableSelfAsBarber(DONO, TENANT);
+
+      // O id do profissional é o id da conta dele: um login só.
+      expect(dto.id).toBe(DONO);
+      expect(dto.isActive).toBe(true);
+      expect(repo.barbers).toHaveLength(1);
+    });
+
+    it('passa a aparecer entre os profissionais da barbearia', async () => {
+      await service.enableSelfAsBarber(DONO, TENANT);
+
+      const lista = await service.getAll(TENANT);
+      expect(lista.map((b) => b.id)).toContain(DONO);
+    });
+
+    it('sem comissão explícita, herda a global do tenant', async () => {
+      repo.globalRate = 42;
+      const dto = await service.enableSelfAsBarber(DONO, TENANT);
+      expect(Number(dto.commissionPercentage)).toBe(42);
+    });
+
+    it('quem não é dono não entra por esta porta', async () => {
+      await expect(
+        service.enableSelfAsBarber('user-qualquer', TENANT),
+      ).rejects.toBeInstanceOf(AppError);
+    });
+
+    it('cadastrar duas vezes é recusado', async () => {
+      await service.enableSelfAsBarber(DONO, TENANT);
+      await expect(service.enableSelfAsBarber(DONO, TENANT)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+    });
+
+    it('parar de atender remove o perfil e PRESERVA a conta', async () => {
+      await service.enableSelfAsBarber(DONO, TENANT);
+
+      const { softDeleted } = await service.disableSelfAsBarber(DONO, TENANT);
+
+      expect(softDeleted).toBe(false);
+      expect(repo.barbers).toHaveLength(0);
+      // O ponto inteiro: a conta do dono nunca pode ser apagada por aqui.
+      expect(repo.hardDeletedIds).toEqual([]);
+    });
+
+    it('com histórico, é desativado em vez de removido', async () => {
+      await service.enableSelfAsBarber(DONO, TENANT);
+      repo.history.set(DONO, 3);
+
+      const { softDeleted } = await service.disableSelfAsBarber(DONO, TENANT);
+
+      expect(softDeleted).toBe(true);
+      expect(repo.barbers[0].barber_profile?.is_active).toBe(false);
+      expect(repo.hardDeletedIds).toEqual([]);
+    });
+
+    it('DELETE de barbeiro apontado para o dono NÃO apaga a conta dele', async () => {
+      await service.enableSelfAsBarber(DONO, TENANT);
+
+      // Sem histórico, o caminho normal seria hardDelete — que remove o User.
+      await service.delete(DONO, TENANT);
+
+      expect(repo.hardDeletedIds).toEqual([]);
+      expect(repo.barbers).toHaveLength(0);
+    });
   });
 });

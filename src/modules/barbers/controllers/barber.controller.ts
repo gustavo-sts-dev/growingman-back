@@ -1,10 +1,10 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { barberService } from '../services/barber.service';
-import { createBarberSchema, updateBarberSchema, barberFilterSchema } from '../schemas/barber.schema';
+import { createBarberSchema, updateBarberSchema, barberFilterSchema, selfBarberSchema } from '../schemas/barber.schema';
 import { z } from 'zod';
 import { AppError } from '../../../shared/errors/AppError';
 import { resolveOptionalTenantId } from '../../../shared/utils/resolve-tenant';
-import { requireTenantId } from '../../../shared/utils/require-tenant';
+import { requireTenantId, requireUserId } from '../../../shared/utils/require-tenant';
 
 export class BarberController {
   async list(req: FastifyRequest<{ Querystring: z.infer<typeof barberFilterSchema> & { tenantId?: string } }>, reply: FastifyReply) {
@@ -65,6 +65,40 @@ export class BarberController {
       return reply.code(200).send({
         deactivated: true,
         message: 'Barbeiro possui histórico de agendamentos/comissões e foi desativado em vez de excluído.',
+      });
+    }
+
+    return reply.code(204).send();
+  }
+
+  /**
+   * O dono passa a atender. `userId` vem do TOKEN, nunca do corpo: a rota é
+   * "eu", e aceitar um id de fora deixaria um admin criar perfil para outra
+   * pessoa por aqui — inclusive fugindo da cobrança, já que o dono é isento.
+   */
+  async enableSelf(req: FastifyRequest<{ Body: z.infer<typeof selfBarberSchema> }>, reply: FastifyReply) {
+    const tenantId = requireTenantId(req);
+    const userId = requireUserId(req);
+
+    const result = await barberService.enableSelfAsBarber(
+      userId,
+      tenantId,
+      req.body?.commissionPercentage,
+    );
+    return reply.code(201).send(result);
+  }
+
+  /** O dono deixa de atender. Some da agenda; a conta dele fica intacta. */
+  async disableSelf(req: FastifyRequest, reply: FastifyReply) {
+    const tenantId = requireTenantId(req);
+    const userId = requireUserId(req);
+
+    const { softDeleted } = await barberService.disableSelfAsBarber(userId, tenantId);
+
+    if (softDeleted) {
+      return reply.code(200).send({
+        deactivated: true,
+        message: 'Você tem histórico de atendimentos e foi desativado como profissional, em vez de removido.',
       });
     }
 

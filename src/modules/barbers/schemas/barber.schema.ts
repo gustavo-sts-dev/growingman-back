@@ -58,3 +58,16 @@ export const barberFilterSchema = z.object({
 export type CreateBarberInput = z.infer<typeof createBarberSchema>;
 export type UpdateBarberInput = z.infer<typeof updateBarberSchema>;
 export type BarberFilterInput = z.infer<typeof barberFilterSchema>;
+
+/**
+ * Corpo do "eu também atendo". Só a comissão — nome, e-mail e senha já são os
+ * da conta do dono, e reenviá-los aqui abriria caminho para alterá-los por uma
+ * rota que não é a de perfil.
+ */
+export const selfBarberSchema = z.object({
+  commissionPercentage: z
+    .number()
+    .min(0, 'Comissão não pode ser negativa')
+    .max(100, 'Comissão não pode exceder 100%')
+    .optional(),
+});

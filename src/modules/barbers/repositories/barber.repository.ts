@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { EH_BARBEIRO } from '../../../shared/utils/barber-scope';
 import { prisma } from '../../../shared/plugins/prisma';
 
 // Campos do BarberProfile que compõem o DTO público. NUNCA inclui password_hash.
@@ -82,11 +83,20 @@ export interface IBarberRepository {
   deactivate(barberUserId: string, tenantId: string): Promise<void>;
   /** Hard-delete atômico do profile + user. */
   hardDelete(barberUserId: string): Promise<void>;
+  /** true se o usuário é o DONO da barbearia (TENANT_ADMIN). */
+  isTenantAdmin(userId: string, tenantId: string): Promise<boolean>;
+  /**
+   * Dá perfil de barbeiro a um usuário que JÁ existe — o caminho do dono que
+   * passa a atender. Diferente de `create`, que nasce um usuário novo.
+   */
+  createProfileFor(data: { userId: string; tenantId: string; commissionRate?: number }): Promise<BarberWithProfile>;
+  /** Remove SÓ o perfil, preservando a conta. Caminho obrigatório para o dono. */
+  deleteProfileOnly(userId: string, tenantId: string): Promise<void>;
 }
 
 export class PrismaBarberRepository implements IBarberRepository {
   async findMany(tenantId: string, filters: BarberListFilters): Promise<BarberWithProfile[]> {
-    const where: Prisma.UserWhereInput = { tenant_id: tenantId, role: 'BARBER' };
+    const where: Prisma.UserWhereInput = { tenant_id: tenantId, ...EH_BARBEIRO };
     if (filters.isActive !== undefined) where.barber_profile = { is_active: filters.isActive };
     if (filters.search) where.name = { contains: filters.search, mode: 'insensitive' };
 
@@ -101,7 +111,7 @@ export class PrismaBarberRepository implements IBarberRepository {
 
   async findById(id: string, tenantId: string): Promise<BarberWithProfile | null> {
     return prisma.user.findFirst({
-      where: { id, tenant_id: tenantId, role: 'BARBER' },
+      where: { id, tenant_id: tenantId, ...EH_BARBEIRO },
       select: BARBER_SELECT,
     });
   }
@@ -258,6 +268,43 @@ export class PrismaBarberRepository implements IBarberRepository {
       prisma.barberProfile.deleteMany({ where: { user_id: barberUserId } }),
       prisma.user.delete({ where: { id: barberUserId } }),
     ]);
+  }
+
+  async isTenantAdmin(userId: string, tenantId: string): Promise<boolean> {
+    const dono = await prisma.user.findFirst({
+      where: { id: userId, tenant_id: tenantId, role: 'TENANT_ADMIN' },
+      select: { id: true },
+    });
+    return dono !== null;
+  }
+
+  async createProfileFor(data: {
+    userId: string;
+    tenantId: string;
+    commissionRate?: number;
+  }): Promise<BarberWithProfile> {
+    // Cria o perfil pendurado no usuário existente e já devolve no formato da
+    // lista. Nada de senha, e-mail ou papel muda: quem era dono segue dono.
+    return prisma.user.update({
+      where: { id: data.userId },
+      data: {
+        barber_profile: {
+          create: {
+            tenant_id: data.tenantId,
+            ...(data.commissionRate !== undefined && {
+              default_commission_rate: data.commissionRate,
+            }),
+          },
+        },
+      },
+      select: BARBER_SELECT,
+    });
+  }
+
+  async deleteProfileOnly(userId: string, tenantId: string): Promise<void> {
+    await prisma.barberProfile.deleteMany({
+      where: { user_id: userId, tenant_id: tenantId },
+    });
   }
 }
 

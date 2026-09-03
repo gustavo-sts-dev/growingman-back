@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { PERFIL_COBRAVEL } from '../../../shared/utils/barber-scope';
 import { prisma, prismaBase } from '../../../shared/plugins/prisma';
 
 // Select público (página do tenant) — sem campos sensíveis.
@@ -98,7 +99,7 @@ export class PrismaTenantRepository implements ITenantRepository {
   }
 
   async countActiveBarbers(tenantId: string): Promise<number> {
-    return prisma.barberProfile.count({ where: { tenant_id: tenantId, is_active: true } });
+    return prisma.barberProfile.count({ where: { tenant_id: tenantId, ...PERFIL_COBRAVEL } });
   }
 
   // Unicidade de email é GLOBAL (o login busca só por email): a checagem tem

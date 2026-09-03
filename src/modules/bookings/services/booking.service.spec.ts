@@ -431,7 +431,9 @@ describe("BookingService", () => {
       // findFirst é chamado para o barbeiro e depois para o cliente; o barbeiro
       // deve ser sempre resolvido, então usamos uma implementação por argumentos.
       mockedPrisma.user.findFirst.mockImplementation((args: any) => {
-        if (args?.where?.role === "BARBER")
+        // Quem é barbeiro passou a ser definido pelo PERFIL, não pelo papel de acesso
+          // (o dono atende sem deixar de ser TENANT_ADMIN). Ver EH_BARBEIRO.
+          if (args?.where?.barber_profile)
           return Promise.resolve(mockBarber) as any;
         return Promise.resolve(null) as any;
       });
@@ -461,7 +463,9 @@ describe("BookingService", () => {
       const comAgendaOcupada = () => {
         mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
         mockedPrisma.user.findFirst.mockImplementation((args: any) => {
-          if (args?.where?.role === "BARBER")
+          // Quem é barbeiro passou a ser definido pelo PERFIL, não pelo papel de acesso
+          // (o dono atende sem deixar de ser TENANT_ADMIN). Ver EH_BARBEIRO.
+          if (args?.where?.barber_profile)
             return Promise.resolve(mockBarber) as any;
           return Promise.resolve(null) as any;
         });
@@ -519,7 +523,9 @@ describe("BookingService", () => {
         vi.setSystemTime(new Date("2026-02-03T15:00:00.000-03:00"));
         mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
         mockedPrisma.user.findFirst.mockImplementation((args: any) => {
-          if (args?.where?.role === "BARBER")
+          // Quem é barbeiro passou a ser definido pelo PERFIL, não pelo papel de acesso
+          // (o dono atende sem deixar de ser TENANT_ADMIN). Ver EH_BARBEIRO.
+          if (args?.where?.barber_profile)
             return Promise.resolve(mockBarber) as any;
           return Promise.resolve(null) as any;
         });
@@ -584,7 +590,9 @@ describe("BookingService", () => {
       it("cria o cliente com phone NULL, não com string vazia", async () => {
         mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
         mockedPrisma.user.findFirst.mockImplementation((args: any) => {
-          if (args?.where?.role === "BARBER")
+          // Quem é barbeiro passou a ser definido pelo PERFIL, não pelo papel de acesso
+          // (o dono atende sem deixar de ser TENANT_ADMIN). Ver EH_BARBEIRO.
+          if (args?.where?.barber_profile)
             return Promise.resolve(mockBarber) as any;
           return Promise.resolve(null) as any;
         });
@@ -607,7 +615,9 @@ describe("BookingService", () => {
         // tenant — dois "João" de balcão viravam o mesmo cadastro.
         mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
         mockedPrisma.user.findFirst.mockImplementation((args: any) => {
-          if (args?.where?.role === "BARBER")
+          // Quem é barbeiro passou a ser definido pelo PERFIL, não pelo papel de acesso
+          // (o dono atende sem deixar de ser TENANT_ADMIN). Ver EH_BARBEIRO.
+          if (args?.where?.barber_profile)
             return Promise.resolve(mockBarber) as any;
           return Promise.resolve(null) as any;
         });
@@ -618,8 +628,10 @@ describe("BookingService", () => {
           requirePhone: false,
         });
 
+        // A busca do BARBEIRO é a que pede `barber_profile`; qualquer outra
+        // seria a busca de cliente que este teste garante não acontecer.
         const buscasDeCliente = mockedPrisma.user.findFirst.mock.calls.filter(
-          ([args]: any) => args?.where?.role !== "BARBER",
+          ([args]: any) => !args?.where?.barber_profile,
         );
         expect(buscasDeCliente).toHaveLength(0);
       });

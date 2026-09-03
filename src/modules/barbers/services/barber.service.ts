@@ -191,6 +191,14 @@ export class BarberService {
       throw new AppError('Barbeiro não encontrado', 404);
     }
 
+    // O dono agora aparece entre os profissionais, então esta rota alcança a
+    // conta DELE. Sem este desvio, um dono sem histórico cairia no `hardDelete`
+    // — que apaga o User — e ele perderia o próprio acesso ao painel tentando
+    // apenas parar de atender. Para o dono, remover é sempre só o perfil.
+    if (await this.repo.isTenantAdmin(id, tenantId)) {
+      return this.disableSelfAsBarber(id, tenantId);
+    }
+
     const history = await this.repo.countHistory(id, tenantId);
     if (history > 0) {
       await this.repo.deactivate(id, tenantId);
@@ -199,6 +207,61 @@ export class BarberService {
     }
 
     await this.repo.hardDelete(id);
+    await this.syncSubscription(tenantId);
+    return { softDeleted: false };
+  }
+
+
+  /**
+   * O DONO passa a atender.
+   *
+   * Não cria usuário: pendura um perfil de barbeiro na conta que ele já tem. Se
+   * virasse um segundo cadastro, ele teria dois logins e a agenda não saberia
+   * qual é ele. O papel continua `TENANT_ADMIN` — perder isso custaria o painel.
+   *
+   * Não muda a mensalidade: o dono já paga a base da barbearia, e cobrar o
+   * adicional por ele seria cobrar duas vezes pela mesma pessoa (ver
+   * PERFIL_COBRAVEL). Ainda assim sincroniza a assinatura, porque este é um
+   * ponto em que o quadro de profissionais muda e deixar a fatura fora de
+   * sincronia por outro motivo qualquer sairia caro.
+   */
+  async enableSelfAsBarber(userId: string, tenantId: string, commissionRate?: number) {
+    if (!(await this.repo.isTenantAdmin(userId, tenantId))) {
+      throw new AppError('Apenas o dono da barbearia pode se cadastrar por aqui.', 403);
+    }
+    if (await this.exists(userId, tenantId)) {
+      throw new AppError('Você já está cadastrado como profissional.', 409);
+    }
+
+    // Mesmo fallback do cadastro comum: sem taxa explícita, a global do tenant.
+    const commission = commissionRate ?? (await this.repo.getGlobalCommissionRate(tenantId));
+
+    const criado = await this.repo.createProfileFor({ userId, tenantId, commissionRate: commission });
+    await this.syncSubscription(tenantId);
+
+    return this.toBarberDto(criado, commission);
+  }
+
+  /**
+   * O dono deixa de atender.
+   *
+   * Nunca apaga a conta — só o perfil. Com histórico vira desativação, pela
+   * mesma razão que vale para qualquer profissional: relatório de comissão que
+   * perde o dono do atendimento é relatório quebrado.
+   */
+  async disableSelfAsBarber(userId: string, tenantId: string): Promise<{ softDeleted: boolean }> {
+    if (!(await this.exists(userId, tenantId))) {
+      throw new AppError('Você não está cadastrado como profissional.', 404);
+    }
+
+    const history = await this.repo.countHistory(userId, tenantId);
+    if (history > 0) {
+      await this.repo.deactivate(userId, tenantId);
+      await this.syncSubscription(tenantId);
+      return { softDeleted: true };
+    }
+
+    await this.repo.deleteProfileOnly(userId, tenantId);
     await this.syncSubscription(tenantId);
     return { softDeleted: false };
   }

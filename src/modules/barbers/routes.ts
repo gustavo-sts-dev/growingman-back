@@ -1,6 +1,6 @@
 import { FastifyInstance } from 'fastify';
 import { barberController } from './controllers/barber.controller';
-import { createBarberSchema, updateBarberSchema, barberFilterSchema, barberIdParamSchema } from './schemas/barber.schema';
+import { createBarberSchema, updateBarberSchema, barberFilterSchema, barberIdParamSchema, selfBarberSchema } from './schemas/barber.schema';
 
 export async function barberRoutes(app: FastifyInstance) {
 
@@ -28,6 +28,34 @@ export async function barberRoutes(app: FastifyInstance) {
       summary: 'Google Calendar OAuth callback',
     },
   }, googleCalendarController.handleCallback); */
+
+
+  /*
+   * "Eu também atendo" — o dono vira profissional agendável sem custo adicional
+   * na mensalidade (ele já paga a base da barbearia).
+   *
+   * Caminho estático, e não `/:barberId`: o alvo é sempre quem está no token.
+   * O Fastify resolve `/me` antes da rota paramétrica, então `DELETE /me` não
+   * colide com `DELETE /:barberId`.
+   */
+  app.post('/me', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Owner registers themselves as a professional (Admin only)',
+      body: selfBarberSchema,
+      security: [{ bearerAuth: [] }],
+    },
+  }, barberController.enableSelf as any);
+
+  app.delete('/me', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    schema: {
+      tags: ['Barbers'],
+      summary: 'Owner stops being a professional (Admin only)',
+      security: [{ bearerAuth: [] }],
+    },
+  }, barberController.disableSelf as any);
 
   // Protected Routes (Admin only)
   app.get('/:barberId/stats', {

@@ -1,4 +1,5 @@
 import { SubscriptionStatus } from '@prisma/client';
+import { PERFIL_COBRAVEL } from '../../../shared/utils/barber-scope';
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { asaasService } from '../../payments/services/asaas.service';
 import { buildSubscriptionQuote } from '../subscription-pricing';
@@ -40,7 +41,7 @@ export class SubscriptionService {
   async currentPriceFor(tenantId: string): Promise<number> {
     const [activeBarbers, descontos] = await Promise.all([
       prismaBase.barberProfile.count({
-        where: { tenant_id: tenantId, is_active: true },
+        where: { tenant_id: tenantId, ...PERFIL_COBRAVEL },
       }),
       referralService.activeDiscounts(tenantId),
     ]);
