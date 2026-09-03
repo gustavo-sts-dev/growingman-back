@@ -13,9 +13,11 @@
 services:
   - type: web
     name: growingman-api
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
+    runtime: node
+    # Sem Docker: o Render instala, builda e roda direto na imagem nativa Node.
+    # `--frozen-lockfile` garante o mesmo pnpm-lock.yaml; `postinstall` já dispara
+    # o `prisma generate`. O build compila TS (`tsc && tsc-alias`) para dist/.
+    buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm build
     region: oregon # sem região no Brasil; oregon é a mais barata
     # NÃO rebaixar para `free`: o plano gratuito hiberna após 15 min sem
     # tráfego, e hibernar mata o processo Node — junto com o worker que dispara
@@ -24,9 +26,12 @@ services:
     # depois de acordar.
     plan: starter
     healthCheckPath: /health/live
-    # Migrations vivem no CMD do Dockerfile (ver Dockerfile) e não em
-    # `preDeployCommand`, decisão herdada de quando isto rodava no plano free,
-    # que não executa preDeploy. Funciona em qualquer plano, então ficou.
+    # Migrations rodam no start, antes de subir o server. `migrate deploy` é
+    # idempotente: sem novidade no schema, não faz nada. Se o banco estiver
+    # fora, o processo sai e o Render tenta de novo — melhor do que servir com
+    # o schema atrasado. Fica no startCommand (e não em preDeployCommand) para
+    # espelhar o que o antigo CMD do Docker fazia.
+    startCommand: ./node_modules/.bin/prisma migrate deploy && node dist/server.js
     envVars:
       - key: NODE_ENV
         value: production
