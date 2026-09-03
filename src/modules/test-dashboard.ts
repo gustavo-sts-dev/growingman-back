@@ -1,4 +1,4 @@
-import { prisma } from '../shared/plugins/prisma';
+import { prismaBase as prisma } from '../shared/plugins/prisma';
 import { dashboardService } from './dashboard/services/dashboard.service';
 
 async function main() {

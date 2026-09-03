@@ -50,12 +50,6 @@ export class BlockedSlotRepository {
     });
   }
 
-  async delete(id: string) {
-    return await prisma.blockedSlot.delete({
-      where: { id }
-    }).catch(() => null);
-  }
-
   async findManagedById(id: string, tenantId: string) {
     return prisma.blockedSlot.findFirst({
       where: { id, tenant_id: tenantId },

@@ -156,6 +156,11 @@ export class BookingService {
     return duration ?? DEFAULT_SERVICE_DURATION_MIN;
   }
 
+  /** Tenant dono do barbeiro — usado pela rota pública para abrir o contexto. */
+  async getTenantIdByBarber(barberUserId: string): Promise<string | null> {
+    return this.repo.getTenantIdByBarberUser(barberUserId);
+  }
+
   // LAN-B5: resolve o barber_profile_id a partir do User id do barbeiro.
   async getBarberProfileId(
     barberUserId: string,
@@ -333,6 +338,11 @@ export class BookingService {
    *   atendimentos. Também `false` por padrão — sobreposição acidental na
    *   página pública é exatamente o que a checagem de conflito existe para
    *   impedir; aqui ela é dispensada porque alguém decidiu dispensá-la.
+   * @param options.allowPast Encaixe: aceita horário que já passou. Quem chega
+   *   sem hora marcada costuma ser REGISTRADO depois de atendido — a recepção
+   *   lança às 15h10 o encaixe que começou às 15h. Sem isso, era preciso
+   *   inventar um horário futuro, e a agenda passava a mentir sobre o que
+   *   aconteceu. `false` por padrão, e como `allowOverlap` só vem do painel.
    */
   async create(
     tenantId: string,
@@ -340,6 +350,7 @@ export class BookingService {
     options: {
       enforceAdvanceLimit?: boolean;
       allowOverlap?: boolean;
+      allowPast?: boolean;
       requirePhone?: boolean;
     } = {},
   ) {
@@ -424,7 +435,11 @@ export class BookingService {
     const endTime = addMinutes(startTime, totalDuration);
 
     // SEC: impede agendamento no passado (comparação fuso-agnóstica).
-    if (startTime.getTime() < Date.now() - PAST_GRACE_MS) {
+    //
+    // O encaixe dispensa a regra: ele quase sempre é lançado DEPOIS de o
+    // atendimento começar. Continua valendo para todo o resto — inclusive para
+    // o painel, quando ninguém marcou a opção.
+    if (!options.allowPast && startTime.getTime() < Date.now() - PAST_GRACE_MS) {
       throw new AppError(
         "Não é possível agendar em um horário no passado.",
         400,

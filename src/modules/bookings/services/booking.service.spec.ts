@@ -508,6 +508,58 @@ describe("BookingService", () => {
       });
     });
 
+    describe("encaixe (allowPast)", () => {
+      /**
+       * Adianta o relógio para DEPOIS do horário da fixture (14:00). O mesmo
+       * agendamento que é válido nos outros testes passa a estar no passado,
+       * sem precisar mexer em data — o que evitaria também a janela de
+       * antecedência e a checagem de dia fechado, e mudaria o que se testa.
+       */
+      const comAtendimentoJaComecado = () => {
+        vi.setSystemTime(new Date("2026-02-03T15:00:00.000-03:00"));
+        mockedPrisma.catalogItem.findMany.mockResolvedValue([mockService] as any);
+        mockedPrisma.user.findFirst.mockImplementation((args: any) => {
+          if (args?.where?.role === "BARBER")
+            return Promise.resolve(mockBarber) as any;
+          return Promise.resolve(null) as any;
+        });
+        mockedPrisma.user.create.mockResolvedValue({
+          id: "customer-id",
+          name: validData.customerName,
+        } as any);
+        mockedPrisma.booking.create.mockResolvedValue({ id: "b1", items: [] } as any);
+      };
+
+      it("cria em horário que JÁ PASSOU", async () => {
+        comAtendimentoJaComecado();
+
+        await expect(
+          bookingService.create(TENANT_ID, validData as any, { allowPast: true }),
+        ).resolves.toBeTruthy();
+        expect(mockedPrisma.booking.create).toHaveBeenCalledTimes(1);
+      });
+
+      it("sem a opção, o passado é RECUSADO (fail-closed)", async () => {
+        comAtendimentoJaComecado();
+
+        await expect(
+          bookingService.create(TENANT_ID, validData as any),
+        ).rejects.toMatchObject({ statusCode: 400 });
+        expect(mockedPrisma.booking.create).not.toHaveBeenCalled();
+      });
+
+      it("allowPast não afeta o conflito: encaixe no passado ainda respeita ocupação", async () => {
+        comAtendimentoJaComecado();
+        mockedPrisma.bookingItem.findMany.mockResolvedValue([
+          bookingItemAt("14:00", "14:30", "Other Client"),
+        ] as any);
+
+        await expect(
+          bookingService.create(TENANT_ID, validData as any, { allowPast: true }),
+        ).rejects.toMatchObject({ statusCode: 409 });
+      });
+    });
+
     // ─────────────────────────────────────────────────────────────────────────
     // Cliente sem telefone (encaixe de balcão).
     // ─────────────────────────────────────────────────────────────────────────

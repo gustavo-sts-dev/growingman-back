@@ -14,6 +14,7 @@ import { z } from "zod";
 import { paymentRequestService } from '../services/payment-request.service';
 import { requireUserId } from '../../../shared/utils/require-tenant';
 import { AppError } from "../../../shared/errors/AppError";
+import { tenantStorage } from "../../../shared/plugins/prisma";
 import { requireTenantId } from "../../../shared/utils/require-tenant";
 import {
   resolveOptionalTenantId,
@@ -69,6 +70,11 @@ export class BookingController {
       // exigir a sessão do painel impede que um POST direto na rota pública
       // marque em cima de um horário já ocupado só mandando `encaixe: true`.
       allowOverlap: doPainel && req.body.encaixe === true,
+      // Mesma porta, mesma chave: o encaixe também dispensa a recusa de horário
+      // passado, porque quem chega sem hora marcada é registrado depois de ser
+      // atendido. Na página pública isso continua barrado — lá "no passado" é
+      // erro de digitação ou tentativa de sujar a agenda, nunca um encaixe.
+      allowPast: doPainel && req.body.encaixe === true,
       // Mesmo raciocínio: sem telefone só no balcão. Na página pública ele é a
       // identidade do cliente, e um agendamento sem contato ali é um cliente
       // que ninguém consegue lembrar, confirmar nem reconhecer na volta.
@@ -243,6 +249,34 @@ export class BookingController {
     }>,
     reply: FastifyReply,
   ) => {
+    const { barberId } = req.query;
+
+    // Rota PÚBLICA: normalmente não há sessão. Antes, a consulta inteira abaixo
+    // rodava SEM tenant nenhum — cada query cruzava todas as barbearias e só
+    // não vazava porque os ids são uuid. O tenant sai do PRÓPRIO barbeiro (o
+    // único lookup que precisa ser global aqui) e daqui pra frente tudo roda
+    // escopado pelo contexto.
+    const tenantId =
+      req.user?.tenantId ?? (await bookingService.getTenantIdByBarber(barberId)) ?? undefined;
+
+    // Barbeiro inexistente: nada a oferecer — e nada a vazar.
+    if (!tenantId) {
+      return reply.send({ availableSlots: [] });
+    }
+
+    return tenantStorage.run({ tenantId }, () =>
+      this.calcularDisponibilidade(req, reply, tenantId),
+    );
+  };
+
+  /** Grade de horários. Só é chamada DENTRO do contexto de tenant. */
+  private calcularDisponibilidade = async (
+    req: FastifyRequest<{
+      Querystring: { barberId: string; date: string; serviceId?: string; serviceIds?: string[] };
+    }>,
+    reply: FastifyReply,
+    tenantId: string,
+  ) => {
     const { barberId, date, serviceId, serviceIds } = req.query;
     // O schema já transformou `serviceIds` de "a,b,c" em array. `serviceId`
     // segue aceito para o painel (sentinela 'any') e para bundle antigo.
@@ -251,8 +285,6 @@ export class BookingController {
       : serviceId
         ? [serviceId]
         : [];
-    const tenantId = req.user?.tenantId; // rota pública: normalmente undefined.
-
     // LAN-A3: âncora ao meio-dia BR do dia pedido (evita virada de data em UTC).
     const dayAnchor = new Date(`${date}T12:00:00.000-03:00`);
 

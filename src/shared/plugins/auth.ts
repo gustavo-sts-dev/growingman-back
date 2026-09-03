@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import fastifyPlugin from "fastify-plugin";
 import { tenantStorage } from "./prisma";
+import { resolveOptionalTenantId } from "../utils/resolve-tenant";
 
 declare module "fastify" {
   interface FastifyInstance {
@@ -68,10 +69,31 @@ export const authPlugin = fastifyPlugin(async (app: FastifyInstance) => {
   );
 
   // Injeta o tenantId no AsyncLocalStorage para o Prisma (isolamento multi-tenant).
-  // Se a rota for pública ou falhar no authenticate, request.user é undefined
-  // e o Prisma continuará funcionando sem filtro automático de tenant.
+  //
+  // Antes, só rota autenticada entrava com contexto: na rota PÚBLICA o Prisma
+  // rodava sem filtro nenhum, e um `where` esquecido devolvia dado de todos os
+  // tenants em silêncio — falha ABERTA. Agora a rota pública também entra
+  // escopada, com o mesmo tenant que os controllers já resolviam por conta
+  // própria (query, body ou cookie de sessão verificado).
+  //
+  // A precedência é a de `resolveOptionalTenantId`: sessão autenticada primeiro.
+  // O `tenantId` do cliente só é usado quando NÃO há sessão — ele restringe a
+  // consulta, nunca amplia, e é o mesmo valor que a página pública já mandava.
+  //
+  // Sem contexto e sem `tenant_id` explícito, o client estendido agora RECUSA a
+  // query (TenantScopeError). Quem é global de propósito — login, webhook de
+  // pagamento, cron, script — usa `prismaBase`, que não passa pela extensão.
   app.addHook('preHandler', (request, _reply, done) => {
-    const tenantId = request.user?.tenantId;
+    const query = request.query as { tenantId?: unknown } | undefined;
+    const corpo = request.body as { tenantId?: unknown } | undefined;
+    const explicito =
+      typeof query?.tenantId === 'string'
+        ? query.tenantId
+        : typeof corpo?.tenantId === 'string'
+          ? corpo.tenantId
+          : undefined;
+
+    const tenantId = resolveOptionalTenantId(request, explicito);
 
     if (tenantId) {
       tenantStorage.run({ tenantId }, () => {

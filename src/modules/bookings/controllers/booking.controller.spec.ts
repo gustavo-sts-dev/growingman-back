@@ -12,6 +12,8 @@ vi.mock('../services/booking.service', async (importOriginal) => {
     ...actual, // preserva intervalsOverlap e a classe
     bookingService: {
       getBarberProfileId: vi.fn(),
+      // Rota pública resolve o tenant pelo barbeiro antes de abrir o contexto.
+      getTenantIdByBarber: vi.fn(),
       getServiceDuration: vi.fn(),
       // A grade agora soma a duração de TODOS os serviços escolhidos.
       getServicesDuration: vi.fn(),
@@ -57,6 +59,7 @@ function makeReply() {
 
 const BARBER_USER_ID = 'barber-user-id';
 const BARBER_PROFILE_ID = 'barber-profile-id';
+const TENANT_ID = '00000000-0000-4000-8000-000000000001';
 const DATE = '2026-02-03';
 
 // Grade completa esperada (08:00–17:30, 30min, pausa 12:00).
@@ -75,6 +78,7 @@ describe('BookingController.getAvailability', () => {
     controller = new BookingController();
     mockedTz.getBrazilianYMD.mockReturnValue('2000-01-01');
     mockedTz.getBrazilianTimeParts.mockReturnValue({ hours: 0, minutes: 0 });
+    mockedService.getTenantIdByBarber.mockResolvedValue(TENANT_ID);
     mockedService.getBarberProfileId.mockResolvedValue(BARBER_PROFILE_ID);
     mockedService.getServicesDuration.mockResolvedValue(30);
     mockedService.getBusyIntervals.mockResolvedValue([]);
@@ -195,7 +199,9 @@ describe('BookingController.getAvailability', () => {
     );
     // A sentinela do painel agora chega dentro de um array: a grade passou a
     // somar a duração de todos os serviços escolhidos.
-    expect(mockedService.getServicesDuration).toHaveBeenCalledWith(['any'], undefined);
+    // Rota pública agora resolve o tenant pelo barbeiro: a duração é consultada
+    // DENTRO do tenant, não mais globalmente (antes ia `undefined`).
+    expect(mockedService.getServicesDuration).toHaveBeenCalledWith(['any'], TENANT_ID);
     expect(reply.payload.availableSlots).toEqual(FULL_GRID);
   });
 });

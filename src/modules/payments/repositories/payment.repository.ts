@@ -1,5 +1,12 @@
 import { Prisma } from '@prisma/client';
-import { prisma } from '../../../shared/plugins/prisma';
+import { prismaBase } from '../../../shared/plugins/prisma';
+
+/**
+ * ESCOPO DE TENANT: o webhook usa `prismaBase` de propósito. A callback do
+ * gateway chega sem sessão e sem tenant — a chave é o id da transação no
+ * gateway, e é justamente ela que REVELA o tenant (daí o `include: { tenant:
+ * true }`). Filtrar por tenant aqui seria impossível: ainda não se sabe qual é.
+ */
 
 /** Registro de pagamento + tenant (credenciais do gateway) para o webhook. */
 export interface PaymentRecord {
@@ -44,14 +51,14 @@ function normalizePaymentMethod(method?: string | null): string {
 
 export class PrismaPaymentRepository implements IPaymentRepository {
   async findByGatewayTransactionId(gatewayTransactionId: string): Promise<PaymentRecord | null> {
-    return prisma.payment.findFirst({
+    return prismaBase.payment.findFirst({
       where: { gateway_transaction_id: gatewayTransactionId },
       include: { tenant: true },
     }) as unknown as Promise<PaymentRecord | null>;
   }
 
   async findPendingByBookingId(bookingId: string): Promise<PaymentRecord | null> {
-    return prisma.payment.findFirst({
+    return prismaBase.payment.findFirst({
       where: { booking_id: bookingId, status: 'PENDING' },
       include: { tenant: true },
       orderBy: { created_at: 'desc' },
@@ -59,18 +66,18 @@ export class PrismaPaymentRepository implements IPaymentRepository {
   }
 
   async attachGatewayTransaction(paymentId: string, gatewayTransactionId: string): Promise<void> {
-    await prisma.payment.update({
+    await prismaBase.payment.update({
       where: { id: paymentId },
       data: { gateway_transaction_id: gatewayTransactionId },
     });
   }
 
   async fail(paymentId: string): Promise<void> {
-    await prisma.payment.update({ where: { id: paymentId }, data: { status: 'FAILED' } });
+    await prismaBase.payment.update({ where: { id: paymentId }, data: { status: 'FAILED' } });
   }
 
   async approve(params: ConfirmationParams): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    await prismaBase.$transaction(async (tx) => {
       await tx.payment.update({ where: { id: params.paymentId }, data: { status: 'APPROVED' } });
       await tx.booking.update({ where: { id: params.bookingId }, data: { status: 'CONFIRMED' } });
       await tx.transaction.create({
@@ -87,7 +94,7 @@ export class PrismaPaymentRepository implements IPaymentRepository {
   }
 
   async refund(paymentId: string, bookingId: string): Promise<void> {
-    await prisma.$transaction(async (tx) => {
+    await prismaBase.$transaction(async (tx) => {
       await tx.payment.update({ where: { id: paymentId }, data: { status: 'REFUNDED' } });
       await tx.booking.update({ where: { id: bookingId }, data: { status: 'CANCELLED' } });
     });

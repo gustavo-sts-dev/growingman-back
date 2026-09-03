@@ -7,17 +7,20 @@ import { connectRedis } from '../../../config/redis-client';
 import { emailService } from '../../../shared/services/email.service';
 
 // Mock do Prisma (client estendido usado pelo service)
-vi.mock('../../../shared/plugins/prisma', () => ({
-  prisma: {
-    user: {
-      findFirst: vi.fn(),
-      findUnique: vi.fn(),
-      count: vi.fn(),
-      create: vi.fn(),
-      update: vi.fn(),
-    },
-  },
-}));
+vi.mock('../../../shared/plugins/prisma', () => {
+  // MESMA instância nos dois clients: os métodos de identidade do repositório
+  // (findByEmail/findById/count/updatePasswordHash) passaram a usar `prismaBase`
+  // — eles rodam antes de existir tenant para escopar — e os testes continuam
+  // configurando por `prisma`.
+  const user = {
+    findFirst: vi.fn(),
+    findUnique: vi.fn(),
+    count: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+  };
+  return { prisma: { user }, prismaBase: { user } };
+});
 
 // Mock do bcryptjs (compare + hash)
 vi.mock('bcryptjs', () => ({

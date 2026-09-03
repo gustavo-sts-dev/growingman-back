@@ -1,5 +1,5 @@
 import { Booking, BookingStatus, Prisma } from '@prisma/client';
-import { prisma, ExtendedPrismaClient } from '../../../shared/plugins/prisma';
+import { prisma, prismaBase, ExtendedPrismaClient } from '../../../shared/plugins/prisma';
 import { getBrazilianDayStart, getBrazilianDayEnd } from '../../../shared/utils/timezone';
 import { mercadoPagoOAuthService } from '../../payments/services/mercadopago-oauth.service';
 import { encrypt, decrypt } from '../../../shared/utils/crypto';
@@ -152,6 +152,7 @@ export interface IBookingRepository {
   updateClientName(clientId: string, name: string): Promise<void>;
 
   getServiceDurationById(serviceId: string, tenantId?: string): Promise<number | null>;
+  getTenantIdByBarberUser(barberUserId: string): Promise<string | null>;
   getBarberProfileIdByUser(barberUserId: string, tenantId?: string): Promise<string | null>;
   getBusinessHoursByBarber(barberUserId: string): Promise<TenantSchedule | null>;
   /** Agendamentos de UM cliente. O filtro por dono é do banco, não da tela. */
@@ -391,6 +392,22 @@ export class PrismaBookingRepository implements IBookingRepository {
       where: { id: serviceId, type: 'SERVICE', ...(tenantId ? { tenant_id: tenantId } : {}) },
     });
     return service ? service.duration_minutes : null;
+  }
+
+  /**
+   * Descobre a QUAL tenant um barbeiro pertence.
+   *
+   * Global de propósito (`prismaBase`): a rota pública de disponibilidade chega
+   * só com o id do barbeiro, sem sessão e sem tenant — é este lookup que revela
+   * o tenant. Uma vez descoberto, o controller abre o contexto e todo o resto da
+   * consulta passa a ser escopado.
+   */
+  async getTenantIdByBarberUser(barberUserId: string): Promise<string | null> {
+    const barber = await prismaBase.user.findFirst({
+      where: { id: barberUserId, role: 'BARBER' },
+      select: { tenant_id: true },
+    });
+    return barber?.tenant_id ?? null;
   }
 
   async getBarberProfileIdByUser(barberUserId: string, tenantId?: string): Promise<string | null> {

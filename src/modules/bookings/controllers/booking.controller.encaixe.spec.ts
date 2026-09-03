@@ -39,7 +39,7 @@ describe('BookingController.create — quem pode encaixar', () => {
 
     await controller.create({ body: { ...body, encaixe: true } } as any, makeReply());
 
-    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: false });
+    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: false, allowPast: false });
   });
 
   it('painel com sessão válida e encaixe:true libera', async () => {
@@ -47,7 +47,7 @@ describe('BookingController.create — quem pode encaixar', () => {
 
     await controller.create({ body: { ...body, encaixe: true } } as any, makeReply());
 
-    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: true });
+    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: true, allowPast: true });
   });
 
   it('painel sem pedir encaixe continua sujeito ao conflito', async () => {
@@ -55,7 +55,7 @@ describe('BookingController.create — quem pode encaixar', () => {
 
     await controller.create({ body } as any, makeReply());
 
-    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: false });
+    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: false, allowPast: false });
   });
 
   it('só o painel dispensa o telefone', async () => {
@@ -75,6 +75,6 @@ describe('BookingController.create — quem pode encaixar', () => {
 
     await controller.create({ body: { ...body, encaixe: 'sim' } } as any, makeReply());
 
-    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: false });
+    expect(opcoesDaChamada()).toMatchObject({ allowOverlap: false, allowPast: false });
   });
 });

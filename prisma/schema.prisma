@@ -229,7 +229,12 @@ model User {
   /// Opcional: encaixe de balcão pode não ter telefone. Continua sendo a
   /// identidade de quem tem um (findClientByPhone, login por PIN).
   phone              String?   @db.VarChar(20)
-  email              String?   @db.VarChar(255)
+  /// Único GLOBALMENTE (não por tenant): o login busca o usuário só pelo email
+  /// (`findByEmail`), então o mesmo email em dois tenants tornava indefinido em
+  /// qual conta a pessoa entrava — e para qual conta o reset de senha ia.
+  /// Nulo é permitido e não colide: cliente de balcão se identifica por telefone,
+  /// e o Postgres não considera NULLs iguais num índice único.
+  email              String?   @unique @db.VarChar(255)
   password_hash      String?   @db.VarChar(255)
   /// Momento em que o titular CONSENTIU de fato, para as finalidades em que o
   /// consentimento é a base legal (hoje: contato promocional). Nulo é o estado

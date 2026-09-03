@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { prisma } from '../../../shared/plugins/prisma';
+import { prisma, prismaBase } from '../../../shared/plugins/prisma';
 
 // Select público (página do tenant) — sem campos sensíveis.
 // Exportado para teste: remover um campo daqui não quebra compilação (o tipo
@@ -101,8 +101,10 @@ export class PrismaTenantRepository implements ITenantRepository {
     return prisma.barberProfile.count({ where: { tenant_id: tenantId, is_active: true } });
   }
 
+  // Unicidade de email é GLOBAL (o login busca só por email): a checagem tem
+  // de enxergar todos os tenants, por isso `prismaBase`.
   async emailExists(email: string): Promise<boolean> {
-    return (await prisma.user.findFirst({ where: { email }, select: { id: true } })) !== null;
+    return (await prismaBase.user.findFirst({ where: { email }, select: { id: true } })) !== null;
   }
 
   async createTenantWithAdmin(params: CreateTenantWithAdminParams) {

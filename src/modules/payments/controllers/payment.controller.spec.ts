@@ -14,16 +14,16 @@ vi.mock('../../../shared/plugins/prisma', () => {
   const payment = { findFirst: vi.fn(), update: vi.fn() };
   const booking = { update: vi.fn() };
   const transaction = { create: vi.fn() };
+  const $transaction = vi.fn(async (cb: any) => cb({ payment, booking, transaction }));
+  // MESMAS instâncias nos dois clients: o repositório de pagamentos passou a usar
+  // `prismaBase` (webhook não tem tenant para escopar), e os testes continuam
+  // configurando os mocks por `prisma` — apontar para o mesmo objeto mantém as
+  // duas visões coerentes.
   return {
-    prisma: {
-      payment,
-      booking,
-      transaction,
-      $transaction: vi.fn(async (cb: any) => cb({ payment, booking, transaction })),
-    },
+    prisma: { payment, booking, transaction, $transaction },
     // O desvio da mensalidade SaaS roda fora de requisição (webhook, sem
     // tenantStorage) e por isso usa o client sem escopo de tenant.
-    prismaBase: { tenant: { findFirst: vi.fn() } },
+    prismaBase: { payment, booking, transaction, $transaction, tenant: { findFirst: vi.fn() } },
   };
 });
 
