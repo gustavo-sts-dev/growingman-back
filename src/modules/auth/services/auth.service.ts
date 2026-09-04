@@ -304,9 +304,15 @@ export class AuthService {
     await redis.set(this.otpKey(tenantId, phone), pin, "EX", 5 * 60);
 
     const message = `Seu código de acesso é: ${pin}\nVálido por 5 minutos.`;
-    const sent = await whatsappService.sendText(
+    // Número do SISTEMA de propósito, não o da barbearia: o PIN é o que destranca
+    // o login, e uma barbearia com o WhatsApp dela desconectado não pode deixar
+    // os próprios clientes sem conseguir entrar.
+    const sent = await whatsappService.sendFromSystem(
       this.normalizePhone(phone),
       message,
+      // Sai pelo número do sistema, mas o volume é atribuído à barbearia: é
+      // cliente dela entrando na conta dela, e é por barbearia que se mede.
+      { tenantId, categoria: 'UTILITY' },
     );
 
     if (!sent && env.NODE_ENV !== "production") {

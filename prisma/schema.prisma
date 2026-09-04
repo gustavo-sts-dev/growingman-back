@@ -46,22 +46,31 @@ enum PaymentStatus {
 
 /**
  * Situação da assinatura da barbearia no Asaas.
- *
  * Deliberadamente SEPARADA de `is_active`: inadimplência tira a página pública
  * do ar, mas o dono precisa continuar entrando no painel para pagar. Se o mesmo
  * campo fizesse as duas coisas, cortar por falta de pagamento trancaria a pessoa
  * do lado de fora e a única saída seria o suporte.
  */
 enum SubscriptionStatus {
-  /** Sem cobrança ainda: cortesia de lançamento ou BILLING_ENABLED desligado. */
+  /**
+   * Sem cobrança ainda: cortesia de lançamento ou BILLING_ENABLED desligado.
+   */
   TRIAL
-  /** Assinatura criada e em dia. */
+  /**
+   * Assinatura criada e em dia.
+   */
   ACTIVE
-  /** Cobrança vencida. Ainda dentro da carência — nada foi cortado. */
+  /**
+   * Cobrança vencida. Ainda dentro da carência — nada foi cortado.
+   */
   OVERDUE
-  /** Carência esgotada: página pública fora do ar. */
+  /**
+   * Carência esgotada: página pública fora do ar.
+   */
   SUSPENDED
-  /** Assinatura encerrada no gateway. */
+  /**
+   * Assinatura encerrada no gateway.
+   */
   CANCELED
 }
 
@@ -86,93 +95,128 @@ enum PaymentMethod {
 }
 
 model Tenant {
-  id                        String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
-  slug                      String   @unique @db.VarChar(255)
-  custom_domain             String?  @unique @db.VarChar(255)
-  name                      String   @db.VarChar(255)
-  theme_bg                  String   @default("#080808") @db.VarChar(7)
-  theme_card                String   @default("#121212") @db.VarChar(7)
-  theme_text                String   @default("#A1A1AA") @db.VarChar(7)
-  theme_title               String   @default("#FFFFFF") @db.VarChar(7)
-  theme_button_bg           String   @default("#FFFFFF") @db.VarChar(7)
-  theme_button_text         String   @default("#000000") @db.VarChar(7)
-  theme_accent              String   @default("#4ade80") @db.VarChar(7)
-  font_family               String   @default("Inter") @db.VarChar(50)
-  logo_url                  String?  @db.VarChar(1024)
+  id                String  @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  slug              String  @unique @db.VarChar(255)
+  custom_domain     String? @unique @db.VarChar(255)
+  name              String  @db.VarChar(255)
+  theme_bg          String  @default("#080808") @db.VarChar(7)
+  theme_card        String  @default("#121212") @db.VarChar(7)
+  theme_text        String  @default("#A1A1AA") @db.VarChar(7)
+  theme_title       String  @default("#FFFFFF") @db.VarChar(7)
+  theme_button_bg   String  @default("#FFFFFF") @db.VarChar(7)
+  theme_button_text String  @default("#000000") @db.VarChar(7)
+  theme_accent      String  @default("#4ade80") @db.VarChar(7)
+  font_family       String  @default("Inter") @db.VarChar(50)
+  logo_url          String? @db.VarChar(1024)
 
   // --- Personalização da página pública ---
   // Preset de layout do site inteiro (fonte de verdade da estrutura).
-  site_preset               String   @default("classic") @db.VarChar(30)
+  site_preset      String  @default("classic") @db.VarChar(30)
   // --- Conteúdo (usado pelos presets) ---
-  address                   String?  @db.VarChar(255)
-  page_headline             String?  @db.VarChar(120)
-  page_subheadline          String?  @db.VarChar(280)
-  hero_layout               String   @default("center") @db.VarChar(20) // center | left | image-bg | image-split
-  hero_image_url            String?  @db.VarChar(1024)
+  address          String? @db.VarChar(255)
+  page_headline    String? @db.VarChar(120)
+  page_subheadline String? @db.VarChar(280)
+  hero_layout      String  @default("center") @db.VarChar(20) // center | left | image-bg | image-split
+  hero_image_url   String? @db.VarChar(1024)
   // Largura da imagem do topo, em % da coluna. A ALTURA sai do aspecto do
   // arquivo enviado — por isso não existe campo para ela: guardar as duas
   // permitiria uma combinação que distorce a foto.
-  hero_image_width          Int      @default(100)
-  show_stats                Boolean  @default(true)
-  show_team                 Boolean  @default(true)
-  show_reviews              Boolean  @default(true)
-  stat_clients              String?  @db.VarChar(20)
-  stat_rating               String?  @db.VarChar(20)
-  stat_experience           String?  @db.VarChar(20)
+  hero_image_width Int     @default(100)
+  show_stats       Boolean @default(true)
+  show_team        Boolean @default(true)
+  show_reviews     Boolean @default(true)
+  stat_clients     String? @db.VarChar(20)
+  stat_rating      String? @db.VarChar(20)
+  stat_experience  String? @db.VarChar(20)
   // Editor visual: estrutura validada da página (ordem, visibilidade e hero).
   // Nullable preserva exatamente o comportamento dos tenants criados antes do editor.
-  site_layout               Json?    @db.JsonB
+  site_layout      Json?   @db.JsonB
 
-  plan_tier                 String   @default("STARTER") @db.VarChar(20)
+  plan_tier     String    @default("STARTER") @db.VarChar(20)
   // Fim do período de cortesia. Preenchido no onboarding para as primeiras
   // barbearias da promoção de lançamento; null para quem entra pagando.
   // Enquanto estiver no futuro, não há cobrança da assinatura.
-  trial_ends_at             DateTime? @db.Timestamptz()
-  is_active                 Boolean  @default(true)
+  trial_ends_at DateTime? @db.Timestamptz()
+  is_active     Boolean   @default(true)
 
   // ── Assinatura recorrente (Asaas) ──────────────────────────────────────────
   // O Asaas gera as cobranças sozinho a partir da assinatura; não há cron de
   // faturamento do nosso lado. O que chega para nós são webhooks de COBRANÇA
   // (o Asaas não tem webhook de assinatura), e é por eles que a situação abaixo
   // é atualizada.
-  asaas_customer_id         String?  @db.VarChar(64)
-  asaas_subscription_id     String?  @db.VarChar(64)
-  subscription_status       SubscriptionStatus @default(TRIAL)
-  /** Quando a primeira cobrança venceu sem pagamento. Base da carência. */
-  overdue_since             DateTime? @db.Timestamptz()
+  asaas_customer_id     String?            @db.VarChar(64)
+  asaas_subscription_id String?            @db.VarChar(64)
+  subscription_status   SubscriptionStatus @default(TRIAL)
+  /**
+   * Quando a primeira cobrança venceu sem pagamento. Base da carência.
+   */
+  overdue_since         DateTime?          @db.Timestamptz()
 
   // ── Programa de indicação ───────────────────────────────────────────────────
   /// Código que o dono compartilha para indicar outras barbearias.
   /// Gerado sob demanda (na primeira vez que a tela é aberta), não no cadastro:
   /// a maioria nunca vai indicar ninguém, e código não usado é só superfície de
   /// colisão. Nulo significa "ainda não pediu", não "não pode indicar".
-  referral_code             String?  @unique @db.VarChar(16)
-  stripe_account_id         String?  @db.VarChar(255)
+  referral_code             String?   @unique @db.VarChar(16)
+  stripe_account_id         String?   @db.VarChar(255)
   // Credenciais Mercado Pago do DONO da barbearia (pagamento do cliente/corte).
   // Nullable: nem todo tenant terá pagamento online (PIX) ativo.
   // TODO(SEC-6-1): mp_access_token é um SEGREDO e deve ser CIFRADO em repouso
   // (não guardar em plaintext). Por ora armazenado como VarChar até a trilha de cripto.
-  mp_access_token           String?  @db.VarChar(255)
-  mp_user_id                String?  @db.VarChar(255)
+  mp_access_token           String?   @db.VarChar(255)
+  mp_user_id                String?   @db.VarChar(255)
   // OAuth: o access_token do MP EXPIRA (~180 dias). Sem o refresh_token a conexão
   // morre e o dono teria que reconectar na mão. TODO(SEC-6-1) vale em dobro aqui:
   // o refresh_token é credencial de longa duração — cifrar em repouso.
-  mp_refresh_token          String?  @db.VarChar(255)
+  mp_refresh_token          String?   @db.VarChar(255)
   mp_token_expires_at       DateTime? @db.Timestamptz()
-  whatsapp_session_status   String   @default("DISCONNECTED") @db.VarChar(50)
-  cancellation_policy_hours Int      @default(2)
+  // --- WhatsApp PRÓPRIO da barbearia (instância uazapi dedicada) ---
+  //
+  // Usado SÓ para falar com o cliente sobre agendamento (confirmação, lembrete).
+  // O que é da plataforma — PIN de login, avisos do sistema — continua saindo
+  // pelo número da Growingman, das envs globais. A separação não é estética: se
+  // a barbearia desconectar o WhatsApp dela, os clientes dela ainda precisam
+  // conseguir receber o PIN e entrar em "meus agendamentos".
+  //
+  // Tudo nulável. Nulo = ainda não conectou, e o envio de agendamento cai no
+  // número do sistema — nenhuma barbearia fica sem lembrete por não ter aderido.
+  wa_instance_id            String?   @db.VarChar(120)
+  /// SEGREDO. Cifrado em repouso com AES-256-GCM (shared/utils/crypto.ts).
+  /// Ao contrário de mp_access_token acima, este JÁ nasce cifrado — o VarChar é
+  /// maior porque guarda iv + authTag + ciphertext em base64, não o token cru.
+  wa_instance_token         String?   @db.VarChar(512)
+  /// SHA-256 do token EM CLARO, só para busca (ver crypto.ts#fingerprint). O
+  /// webhook da uazapi chega com o token da instância no corpo e é por aqui que
+  /// se descobre de qual barbearia ele é — buscar pelo campo cifrado acima é
+  /// impossível, o IV aleatório muda o ciphertext a cada gravação.
+  wa_instance_token_hash    String?   @unique @db.VarChar(64)
+  /// Número conectado, só para exibir no painel ("conectado como ..."). Não é
+  /// credencial e não entra em nenhuma decisão de envio.
+  wa_number                 String?   @db.VarChar(20)
+  wa_connected_at           DateTime? @db.Timestamptz()
+  /// Dormente: existe desde a migração inicial e até hoje nada lê nem escreve.
+  /// Reservado para o estado da instância acima, quando o fluxo de conexão
+  /// (instance/init + instance/connect + webhook) entrar. Enquanto isso, o que
+  /// decide se a barbearia tem número próprio é wa_instance_token estar preenchido.
+  whatsapp_session_status   String    @default("DISCONNECTED") @db.VarChar(50)
+  /// Quantas CONVERSAS de IA por mês o plano da barbearia inclui. 0 = agente
+  /// desligado. A unidade é conversa, não agendamento: o agente responde quem
+  /// mandar mensagem, e a maioria das conversas não vira agendamento — cobrar
+  /// por agendamento e pagar por conversa é assumir a diferença como prejuízo.
+  ai_monthly_quota          Int       @default(0)
+  cancellation_policy_hours Int       @default(2)
 
   // --- Expediente / grade de horários (availability) ---
   // Horários no formato 'HH:mm' no fuso da barbearia (America/Sao_Paulo).
   // Defaults reproduzem EXATAMENTE a grade hardcoded anterior: aberto 08:00–18:00,
   // almoço 12:00–13:00, slots de 30min → 08:00..11:30 e 13:00..17:30.
-  opening_time              String   @default("08:00") @db.VarChar(5)
-  closing_time              String   @default("18:00") @db.VarChar(5)
+  opening_time          String  @default("08:00") @db.VarChar(5)
+  closing_time          String  @default("18:00") @db.VarChar(5)
   // Almoço opcional: se qualquer um for nulo, não há pausa. Slots que caem em
   // [lunch_start, lunch_end) são removidos da grade.
-  lunch_start               String?  @default("12:00") @db.VarChar(5)
-  lunch_end                 String?  @default("13:00") @db.VarChar(5)
-  slot_interval_minutes     Int      @default(30)
+  lunch_start           String? @default("12:00") @db.VarChar(5)
+  lunch_end             String? @default("13:00") @db.VarChar(5)
+  slot_interval_minutes Int     @default(30)
 
   /// Dias da semana em que a barbearia abre. 0 = domingo … 6 = sábado,
   /// igual a `Date.getDay()` e a `BlockedSlot.recurring_days`.
@@ -180,7 +224,7 @@ model Tenant {
   /// O default traz os SETE dias porque é o comportamento que existia antes
   /// deste campo: sem ele, toda barbearia já cadastrada perderia dias de agenda
   /// no dia do deploy, sem ninguém ter pedido.
-  open_weekdays             Int[]    @default([0, 1, 2, 3, 4, 5, 6])
+  open_weekdays Int[] @default([0, 1, 2, 3, 4, 5, 6])
 
   /// Expediente próprio de sábado — o caso comum de fechar mais cedo.
   ///
@@ -190,16 +234,16 @@ model Tenant {
   ///
   /// O almoço de sábado não herda: quando o sábado tem horário próprio, nulo
   /// aqui quer dizer "não fecha para almoço", a mesma leitura do almoço geral.
-  saturday_opening_time     String?  @db.VarChar(5)
-  saturday_closing_time     String?  @db.VarChar(5)
-  saturday_lunch_start      String?  @db.VarChar(5)
-  saturday_lunch_end        String?  @db.VarChar(5)
+  saturday_opening_time String? @db.VarChar(5)
+  saturday_closing_time String? @db.VarChar(5)
+  saturday_lunch_start  String? @db.VarChar(5)
+  saturday_lunch_end    String? @db.VarChar(5)
 
-  global_commission_rate    Decimal  @default(50.00) @db.Decimal(5, 2)
-  privacy_policy_url        String?  @db.VarChar(1024)
-  terms_of_service_url      String?  @db.VarChar(1024)
-  created_at                DateTime @default(now()) @db.Timestamptz()
-  updated_at                DateTime @default(now()) @updatedAt @db.Timestamptz()
+  global_commission_rate Decimal  @default(50.00) @db.Decimal(5, 2)
+  privacy_policy_url     String?  @db.VarChar(1024)
+  terms_of_service_url   String?  @db.VarChar(1024)
+  created_at             DateTime @default(now()) @db.Timestamptz()
+  updated_at             DateTime @default(now()) @updatedAt @db.Timestamptz()
 
   users           User[]
   barber_profiles BarberProfile[]
@@ -211,10 +255,13 @@ model Tenant {
   cashRegisters   CashRegister[]
   transactions    Transaction[]
 
-  referrals_made      Referral[] @relation("ReferrerTenant")
-  referral_received   Referral?  @relation("ReferredTenant")
-  referral_discounts  ReferralDiscount[]
-  push_subscriptions  PushSubscription[]
+  referrals_made     Referral[]         @relation("ReferrerTenant")
+  referral_received  Referral?          @relation("ReferredTenant")
+  referral_discounts ReferralDiscount[]
+  push_subscriptions PushSubscription[]
+
+  whatsapp_messages WhatsappMessageLog[]
+  ai_conversations  AiConversation[]
 
   @@index([slug])
   @@index([custom_domain])
@@ -256,9 +303,9 @@ model User {
   created_at         DateTime  @default(now()) @db.Timestamptz()
   updated_at         DateTime  @default(now()) @updatedAt @db.Timestamptz()
 
-  tenant         Tenant         @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
-  barber_profile BarberProfile?
-  bookings       Booking[] // Como cliente
+  tenant             Tenant             @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  barber_profile     BarberProfile?
+  bookings           Booking[] // Como cliente
   push_subscriptions PushSubscription[] // Inscrições Web Push (painel PWA)
 
   @@unique([tenant_id, phone])
@@ -471,20 +518,18 @@ model BlockedSlot {
 
 /**
  * Indicação de uma barbearia por outra.
- *
  * `referred_tenant_id` é ÚNICO: cada barbearia só pode ser indicada uma vez, por
  * uma pessoa só. Sem isso, dois donos poderiam reivindicar o mesmo cadastro e a
  * plataforma pagaria dois descontos pela mesma barbearia nova.
  */
 model Referral {
-  id                 String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  id                 String    @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
   /// Quem indicou — é quem ganha o desconto.
-  referrer_tenant_id String   @db.Uuid
+  referrer_tenant_id String    @db.Uuid
   /// Quem foi indicado.
-  referred_tenant_id String   @unique @db.Uuid
+  referred_tenant_id String    @unique @db.Uuid
   /**
    * Quando a indicação virou direito a desconto.
-   *
    * Não é o cadastro: é o primeiro pagamento confirmado do indicado. Premiar no
    * cadastro tornaria o programa autofinanciado por contas falsas — bastaria
    * abrir barbearias fantasma para zerar a própria mensalidade.
@@ -501,7 +546,6 @@ model Referral {
 
 /**
  * O que o desconto abate.
- *
  * `PERCENT` é a recompensa de quem INDICA (10% por indicação, até cinco).
  * `FIXED` é o bônus de boas-vindas de quem FOI indicado (valor em reais). São
  * coisas diferentes na mesma tabela porque compartilham todo o ciclo de vida:
@@ -509,18 +553,23 @@ model Referral {
  */
 /**
  * Por que o desconto existe.
- *
  * A tabela nasceu só para indicação, mas o mecanismo — valor, prazo, expiração
  * e sincronização com o Asaas — serve a qualquer abatimento na mensalidade.
  * Duplicar isso para a promoção de lançamento significaria manter duas cópias da
  * mesma regra de expiração, e a segunda é a que ninguém lembra de corrigir.
  */
 enum DiscountOrigin {
-  /** 10% para quem indicou, por indicação confirmada. */
+  /**
+   * 10% para quem indicou, por indicação confirmada.
+   */
   REFERRAL_REWARD
-  /** Bônus em reais de quem entrou por indicação. */
+  /**
+   * Bônus em reais de quem entrou por indicação.
+   */
   REFERRED_BONUS
-  /** Barbearia piloto: as primeiras da promoção de lançamento. */
+  /**
+   * Barbearia piloto: as primeiras da promoção de lançamento.
+   */
   LAUNCH_PILOT
 }
 
@@ -530,20 +579,24 @@ enum ReferralDiscountKind {
 }
 
 enum ReferralDiscountStatus {
-  /** Conquistado, mas fora das 5 vagas simultâneas. Ainda NÃO conta prazo. */
+  /**
+   * Conquistado, mas fora das 5 vagas simultâneas. Ainda NÃO conta prazo.
+   */
   PENDING
-  /** Valendo agora. É a partir daqui que os 3 meses correm. */
+  /**
+   * Valendo agora. É a partir daqui que os 3 meses correm.
+   */
   ACTIVE
-  /** Os 3 meses acabaram. Libera vaga para o próximo da fila. */
+  /**
+   * Os 3 meses acabaram. Libera vaga para o próximo da fila.
+   */
   EXPIRED
 }
 
 /**
  * Um desconto de 10% conquistado por indicação.
- *
  * Só 5 podem estar ACTIVE ao mesmo tempo (teto de 50%); os demais esperam em
  * PENDING e são promovidos conforme os antigos expiram.
- *
  * O prazo de 3 meses conta a partir da ATIVAÇÃO, não da conquista — por isso
  * `expires_at` é nulo enquanto o desconto está na fila. Fosse o contrário, quem
  * indicasse seis barbearias no mesmo mês veria o sexto desconto expirar sem
@@ -567,7 +620,6 @@ model ReferralDiscount {
   percent      Int                    @default(10)
   /**
    * Valor em reais abatido, quando `kind = FIXED`. Nulo nos percentuais.
-   *
    * Gravado por desconto, e não lido de uma constante na hora de cobrar: mudar
    * a política amanhã não pode reescrever o que já foi prometido a quem entrou.
    */
@@ -576,7 +628,7 @@ model ReferralDiscount {
   expires_at   DateTime?              @db.Timestamptz()
   created_at   DateTime               @default(now()) @db.Timestamptz()
 
-  tenant   Tenant   @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  tenant   Tenant    @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
   referral Referral? @relation(fields: [referral_id], references: [id], onDelete: Cascade)
 
   /// A varredura procura exatamente por isto: ativos cujo prazo acabou.
@@ -608,4 +660,65 @@ model PushSubscription {
 
   @@index([tenant_id])
   @@index([user_id])
+}
+
+/// Uma linha por mensagem de WhatsApp ENVIADA. Append-only, como o
+/// CommissionLedger: ninguém edita, o total é a soma das linhas.
+///
+/// Existe porque até aqui o sistema não contava nada — não dava para responder
+/// "quantas mensagens esta barbearia manda por mês" nem "o lembrete da dona
+/// Maria saiu?", que são respectivamente a base para precificar e a primeira
+/// pergunta de todo suporte.
+///
+/// NÃO guarda o telefone do destinatário nem o texto: log de mensagem é dado
+/// pessoal e a finalidade aqui é contagem e diagnóstico, que não precisam deles.
+model WhatsappMessageLog {
+  id         String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id  String   @db.Uuid
+  /// UTILITY (lembrete, confirmação, PIN) ou MARKETING (reativação, campanha).
+  /// A distinção existe porque as duas têm custo e risco de banimento bem
+  /// diferentes, e é disparo em massa que queima número.
+  category   String   @db.VarChar(20)
+  /// TENANT quando saiu pelo número da barbearia, SYSTEM pelo da Growingman.
+  origin     String   @db.VarChar(10)
+  /// true = o provedor aceitou o envio. Entrega confirmada é outro evento.
+  sent       Boolean
+  created_at DateTime @default(now()) @db.Timestamptz()
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@index([tenant_id, created_at])
+}
+
+/// Uma linha por CONVERSA do agente de IA — a unidade que é cobrada.
+///
+/// Conversa e não mensagem: o custo do modelo é dominado pelo reenvio do
+/// histórico a cada turno, então o que importa é quantos diálogos foram abertos,
+/// não quantas falas houve. `turns` e os tokens existem para conferir a conta
+/// contra a fatura do provedor.
+model AiConversation {
+  id            String   @id @default(dbgenerated("uuid_generate_v4()")) @db.Uuid
+  tenant_id     String   @db.Uuid
+  /// Com quem é a conversa, para reencontrar o diálogo em andamento. Guardado
+  /// em claro porque é cliente da própria barbearia, que já tem o número no
+  /// cadastro — hashear aqui não protegeria nada e impediria o suporte.
+  client_phone  String   @db.VarChar(20)
+  /// Turnos anteriores, no formato de `messages` da API da Anthropic. Fica na
+  /// própria conversa (e não numa tabela de mensagens) porque só existe uma
+  /// leitura possível — carregar o diálogo inteiro para o próximo turno — e ela
+  /// sempre quer tudo de uma vez.
+  history       Json     @default("[]")
+  turns         Int      @default(0)
+  input_tokens  Int      @default(0)
+  output_tokens Int      @default(0)
+  /// Virou agendamento? É esta coluna que mede a razão de conversão, sem a qual
+  /// não dá para decidir com dado se cobrar por conversa ou por agendamento.
+  converted     Boolean  @default(false)
+  created_at    DateTime @default(now()) @db.Timestamptz()
+  updated_at    DateTime @default(now()) @updatedAt @db.Timestamptz()
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  /// O índice da cota: contar conversas do tenant no mês corrente.
+  @@index([tenant_id, created_at])
 }

@@ -13,6 +13,13 @@ class AdminController {
   listTenants = async (_req: FastifyRequest, reply: FastifyReply) => {
     return reply.send(await adminService.listTenants());
   };
+
+  setAiQuota = async (
+    req: FastifyRequest<{ Params: { tenantId: string }; Body: { quota: number } }>,
+    reply: FastifyReply,
+  ) => {
+    return reply.send(await adminService.setAiQuota(req.params.tenantId, req.body.quota));
+  };
 }
 
 export const adminController = new AdminController();

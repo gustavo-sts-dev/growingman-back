@@ -1,5 +1,5 @@
 import { FastifyReply, FastifyRequest } from "fastify";
-import { bookingService, intervalsOverlap } from "../services/booking.service";
+import { bookingService } from "../services/booking.service";
 import { checkoutService } from "../services/checkout.service";
 import {
   createBookingSchema,
@@ -20,30 +20,7 @@ import {
   resolveOptionalTenantId,
   verifiedSessionPayload,
 } from "../../../shared/utils/resolve-tenant";
-import {
-  getBrazilianDayOfWeek,
-  getBrazilianTimeParts,
-  getBrazilianYMD,
-} from "../../../shared/utils/timezone";
-import {
-  generateDaySlots,
-  hoursForWeekday,
-  type TenantSchedule,
-} from "../utils/availability-grid";
-
-// Expediente-padrão (fallback) — reproduz a grade histórica: 08:00–18:00, almoço
-// 12:00–13:00, slots de 30min. Usado só se o tenant do barbeiro não for resolvido
-// (rota pública). Espelha os defaults do schema Prisma (Tenant.opening_time etc.).
-const DEFAULT_BUSINESS_HOURS: TenantSchedule = {
-  opening_time: '08:00',
-  closing_time: '18:00',
-  lunch_start: '12:00',
-  lunch_end: '13:00',
-  slot_interval_minutes: 30,
-  // Os sete dias, como o default do schema: o fallback não pode fechar a agenda
-  // de quem ele nem conseguiu identificar.
-  open_weekdays: [0, 1, 2, 3, 4, 5, 6],
-};
+import { availabilityService } from "../services/availability.service";
 
 export class BookingController {
   create = async (req: FastifyRequest<{ Body: z.infer<typeof createBookingSchema> & { tenantId?: string } }>, reply: FastifyReply) => {
@@ -269,7 +246,14 @@ export class BookingController {
     );
   };
 
-  /** Grade de horários. Só é chamada DENTRO do contexto de tenant. */
+  /**
+   * Grade de horários. Só é chamada DENTRO do contexto de tenant.
+   *
+   * A regra vive em `AvailabilityService`: o agente de IA precisa da MESMA
+   * resposta, e uma segunda implementação divergiria no primeiro ajuste — o
+   * agente ofereceria horário que a criação recusa, depois de já ter dito
+   * "confirmado" para o cliente.
+   */
   private calcularDisponibilidade = async (
     req: FastifyRequest<{
       Querystring: { barberId: string; date: string; serviceId?: string; serviceIds?: string[] };
@@ -280,73 +264,13 @@ export class BookingController {
     const { barberId, date, serviceId, serviceIds } = req.query;
     // O schema já transformou `serviceIds` de "a,b,c" em array. `serviceId`
     // segue aceito para o painel (sentinela 'any') e para bundle antigo.
-    const servicosDaConsulta = serviceIds?.length
-      ? serviceIds
-      : serviceId
-        ? [serviceId]
-        : [];
-    // LAN-A3: âncora ao meio-dia BR do dia pedido (evita virada de data em UTC).
-    const dayAnchor = new Date(`${date}T12:00:00.000-03:00`);
+    const servicosDaConsulta = serviceIds?.length ? serviceIds : serviceId ? [serviceId] : [];
 
-    // LAN-B5: availability e create precisam falar do MESMO barbeiro. O front envia o
-    // User id do barbeiro; getBusyIntervals precisa do barber_profile_id. Buscamos o
-    // profile e o expediente do tenant (dono do barbeiro) em paralelo.
-    const [barberProfileId, businessHours] = await Promise.all([
-      bookingService.getBarberProfileId(barberId, tenantId),
-      bookingService.getBusinessHoursByBarber(barberId),
-    ]);
-    if (!barberProfileId) {
-      return reply.send({ availableSlots: [] });
-    }
-
-    // Grade de slots derivada do expediente do tenant (fallback = grade histórica
-    // se o tenant não resolver). A duração do serviço NÃO entra aqui de propósito —
-    // a grade usa o passo do intervalo; o filtro por duração acontece na checagem
-    // de sobreposição abaixo (mesma semântica da versão anterior).
-    // Expediente do DIA pedido: a barbearia pode não abrir nesse dia da semana,
-    // ou ter horário próprio de sábado. O dia da semana sai do fuso da barbearia,
-    // não do fuso do servidor.
-    const diaDaSemana = getBrazilianDayOfWeek(dayAnchor);
-    const expedienteDoDia = hoursForWeekday(
-      businessHours ?? DEFAULT_BUSINESS_HOURS,
-      diaDaSemana,
-    );
-
-    // Fechado nesse dia: nenhum horário a oferecer.
-    if (!expedienteDoDia) {
-      return reply.send({ availableSlots: [] });
-    }
-
-    const allSlots = generateDaySlots(expedienteDoDia);
-
-    // LAN-B5 (bug corrigido): a DURAÇÃO do serviço importa. Um slot só está disponível
-    // se [slot, slot+duração) não sobrepõe NENHUM booking/bloqueio — antes comparava só
-    // o início do slot. serviceId pode ser 'any' (painel) → duração padrão 30min.
-    const durationMin = await bookingService.getServicesDuration(
-      servicosDaConsulta,
+    const availableSlots = await availabilityService.slotsLivres({
       tenantId,
-    );
-
-    // Fonte ÚNICA de "ocupado" (bookings + bloqueios), a mesma usada no create.
-    const busy = await bookingService.getBusyIntervals(barberProfileId, dayAnchor);
-
-    // LAN-A3: "hoje" e "hora atual" no fuso da barbearia (Intl, não fuso do servidor).
-    const now = new Date();
-    const isToday = date === getBrazilianYMD(now);
-    const { hours: currentHour, minutes: currentMinute } = getBrazilianTimeParts(now);
-    const nowMin = currentHour * 60 + currentMinute;
-
-    const availableSlots = allSlots.filter(slot => {
-      const [h, m] = slot.split(':').map(Number);
-      const slotStart = h * 60 + m;
-      const slotEnd = slotStart + durationMin;
-
-      // Passado (só hoje): o slot precisa começar depois do horário atual.
-      if (isToday && slotStart <= nowMin) return false;
-
-      // Livre = a janela [slotStart, slotEnd) não sobrepõe nenhum intervalo ocupado
-      // (mesma sobreposição real do create: aStart < bEnd && aEnd > bStart).
-      return !busy.some(b => intervalsOverlap(slotStart, slotEnd, b.startMin, b.endMin));
+      barberId,
+      date,
+      serviceIds: servicosDaConsulta,
     });
 
     return reply.send({ availableSlots });

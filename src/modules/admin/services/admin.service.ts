@@ -1,3 +1,5 @@
+import { prismaBase } from '../../../shared/plugins/prisma';
+import { AppError } from '../../../shared/errors/AppError';
 import { adminRepository, AdminRepository, TenantUsage } from '../repositories/admin.repository';
 import { calculateSubscriptionPricing } from '../../tenants/subscription-pricing';
 
@@ -77,6 +79,24 @@ export class AdminService {
         billedNow: tenant.isActive && !inTrial,
       };
     });
+  }
+
+  /**
+   * Liga ou desliga o agente de IA de uma barbearia, definindo quantas conversas
+   * o plano dela inclui por mês. `0` desliga.
+   *
+   * É a plataforma que vende o add-on, então quem mexe aqui é SUPERADMIN — não a
+   * dona da barbearia. Deixar a própria barbearia editar seria deixá-la escolher
+   * o quanto consumir da conta de outra pessoa.
+   */
+  async setAiQuota(tenantId: string, quota: number) {
+    const atualizados = await prismaBase.tenant.updateMany({
+      where: { id: tenantId },
+      data: { ai_monthly_quota: quota },
+    });
+    if (atualizados.count === 0) throw new AppError('Barbearia não encontrada', 404);
+
+    return { tenantId, ai_monthly_quota: quota };
   }
 }
 

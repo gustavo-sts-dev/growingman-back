@@ -88,11 +88,39 @@ const envSchema = z.object({
   // Ex.: UAZAPI_BASE_URL=https://<subdominio>.uazapi.com
   UAZAPI_BASE_URL: optionalString,
   UAZAPI_TOKEN: optionalString,
+  // Token de ADMINISTRAÇÃO do servidor uazapi (header `admintoken`). Credencial
+  // DIFERENTE e mais poderosa que UAZAPI_TOKEN: aquele é de uma instância e só
+  // envia mensagem; este cria, lista e apaga instância de QUALQUER barbearia do
+  // servidor. Só o fluxo de conexão do painel usa (ver uazapi-admin.service.ts).
+  // Sem ele, nenhuma barbearia consegue plugar número próprio — e o envio segue
+  // funcionando normalmente pelo número do sistema.
+  UAZAPI_ADMIN_TOKEN: optionalString,
+  // Servidor onde vivem as instâncias DAS BARBEARIAS. Vazio = mesmo servidor do
+  // número do sistema (UAZAPI_BASE_URL), que é o arranjo mais barato.
+  //
+  // Separar custa uma assinatura a mais e compra isolamento: o servidor das
+  // barbearias hospeda N sessões de WhatsApp Web disputando memória, e se o
+  // número do sistema estiver junto, uma degradação lá derruba no mesmo instante
+  // o PIN de login — ou seja, o dono não consegue nem entrar no painel para ver
+  // o que houve. O admintoken acompanha este endereço, não o de cima.
+  UAZAPI_TENANT_BASE_URL: optionalString,
+  // Teto de instâncias do plano contratado no servidor uazapi. Existe para a
+  // enésima barbearia receber uma mensagem nossa em vez de um erro cru do
+  // provedor no meio do pareamento. 0 = sem limite conhecido.
+  UAZAPI_MAX_INSTANCES: z.coerce.number().int().min(0).default(0),
   // Segredo no CAMINHO do webhook da uazapi. Mesma razão do da Z-API: é a
   // barreira que não depende de nada que o provedor mande no corpo. Separado do
   // UAZAPI_TOKEN de propósito — aquele dá direito de ENVIAR mensagem, e URL
   // vaza fácil (log de proxy, referer). Sem isto, o endpoint responde 404.
   UAZAPI_WEBHOOK_SECRET: z.string().min(24).optional(),
+  // Chave da API da Anthropic, para o agente de atendimento. Sem ela o agente
+  // não responde e o cliente recebe o fallback — link de agendamento e telefone
+  // do barbeiro —, que é o mesmo caminho de quando a cota acaba.
+  ANTHROPIC_API_KEY: optionalString,
+  // Endpoint alternativo compatível com a API da Anthropic (OpenRouter, por
+  // exemplo). Vazio = API da Anthropic direto, que é mais barato por não ter a
+  // margem do intermediário.
+  ANTHROPIC_BASE_URL: optionalString,
   GOOGLE_CLIENT_ID: z.string().optional(),
   NODE_ENV: z
     .enum(["development", "production", "test"])

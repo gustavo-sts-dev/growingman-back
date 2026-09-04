@@ -268,7 +268,14 @@ async function sendReminder(
     (servico ? ` (${servico})` : '') +
     `.\nAté já!`;
 
-  await whatsappService.sendText(booking.client.phone, mensagem);
+  // Mensagem de AGENDAMENTO: sai pelo número da barbearia quando ela conectou o
+  // dela, senão pelo número do sistema (ver sendFromTenant).
+  await whatsappService.sendFromTenant(
+    payload.tenantId,
+    booking.client.phone,
+    mensagem,
+    'UTILITY',
+  );
 }
 
 /** Encerra fila, worker e conexão no shutdown. */

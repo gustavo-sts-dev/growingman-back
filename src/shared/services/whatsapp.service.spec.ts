@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { env } from '../../config/env';
-import { WhatsappService } from './whatsapp.service';
+import {
+  WhatsappService,
+  type LeitorCredenciaisTenant,
+  type RemetenteUazapi,
+} from './whatsapp.service';
 
 const STATUS_URL = 'https://api.z-api.io/instances/inst/token/tok/status';
 const ZAPI_URL = 'https://api.z-api.io/instances/inst/token/tok/send-text';
@@ -14,7 +18,17 @@ const resposta = (ok: boolean, body: unknown = {}) =>
 /** `GET /status` da Z-API. */
 const status = (connected: boolean) => resposta(true, { connected, session: connected });
 
-describe('WhatsappService.sendText', () => {
+/**
+ * Ledger de mentira. Injetado em todo teste: sem ele o padrão é o de Prisma e a
+ * suíte passaria a tentar escrever no banco a cada envio.
+ */
+const registrar = vi.fn(async () => {});
+const ledgerFake = { registrar };
+
+/** URLs chamadas, na ordem — é por elas que se lê qual provedor atendeu. */
+const urlsDe = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls.map((c) => c[0]);
+
+describe('WhatsappService.sendFromSystem', () => {
   const original = { ...env };
   let service: WhatsappService;
   let fetchMock: ReturnType<typeof vi.fn>;
@@ -27,7 +41,7 @@ describe('WhatsappService.sendText', () => {
     env.UAZAPI_TOKEN = 'uaz-token';
 
     // Instância nova por teste: o cache de status não pode vazar entre eles.
-    service = new WhatsappService();
+    service = new WhatsappService(undefined, ledgerFake);
     fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -45,7 +59,7 @@ describe('WhatsappService.sendText', () => {
   it('usa a Z-API quando ela está conectada', async () => {
     fetchMock.mockResolvedValueOnce(status(true)).mockResolvedValueOnce(resposta(true));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(true);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(true);
     expect(urls()).toEqual([STATUS_URL, ZAPI_URL]);
   });
 
@@ -59,7 +73,7 @@ describe('WhatsappService.sendText', () => {
     // e a mensagem sumia em silêncio.
     fetchMock.mockResolvedValueOnce(status(false)).mockResolvedValueOnce(resposta(true));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(true);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(true);
     expect(urls()).toEqual([STATUS_URL, UAZAPI_URL]);
     expect(urls()).not.toContain(ZAPI_URL);
   });
@@ -71,7 +85,7 @@ describe('WhatsappService.sendText', () => {
       .mockRejectedValueOnce(new Error('TimeoutError'))
       .mockResolvedValueOnce(resposta(true));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(true);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(true);
     expect(urls()).toEqual([STATUS_URL, UAZAPI_URL]);
   });
 
@@ -81,8 +95,8 @@ describe('WhatsappService.sendText', () => {
       .mockResolvedValueOnce(resposta(true))
       .mockResolvedValueOnce(resposta(true));
 
-    await service.sendText('11999999999', 'um');
-    await service.sendText('11999999999', 'dois');
+    await service.sendFromSystem('11999999999', 'um');
+    await service.sendFromSystem('11999999999', 'dois');
 
     expect(urls()).toEqual([STATUS_URL, ZAPI_URL, ZAPI_URL]);
   });
@@ -93,7 +107,7 @@ describe('WhatsappService.sendText', () => {
       .mockResolvedValueOnce(resposta(false, { error: 'rate limited' }))
       .mockResolvedValueOnce(resposta(true));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(true);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(true);
     expect(urls()).toEqual([STATUS_URL, ZAPI_URL, UAZAPI_URL]);
   });
 
@@ -101,7 +115,7 @@ describe('WhatsappService.sendText', () => {
     env.ZAPI_TOKEN = undefined;
     fetchMock.mockResolvedValueOnce(resposta(true));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(true);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(true);
     expect(urls()).toEqual([UAZAPI_URL]);
   });
 
@@ -111,7 +125,7 @@ describe('WhatsappService.sendText', () => {
     env.UAZAPI_TOKEN = undefined;
     fetchMock.mockResolvedValueOnce(resposta(true));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(true);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(true);
     expect(urls()).toEqual([ZAPI_URL]);
   });
 
@@ -119,7 +133,7 @@ describe('WhatsappService.sendText', () => {
     env.ZAPI_TOKEN = undefined;
     fetchMock.mockResolvedValueOnce(resposta(true));
 
-    await service.sendText('11999999999', 'oi');
+    await service.sendFromSystem('11999999999', 'oi');
 
     const init = fetchMock.mock.calls[0][1];
     expect(init.headers.token).toBe('uaz-token');
@@ -132,7 +146,7 @@ describe('WhatsappService.sendText', () => {
       .mockResolvedValueOnce(resposta(false))
       .mockResolvedValueOnce(resposta(false));
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(false);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(false);
     expect(urls()).toEqual([STATUS_URL, ZAPI_URL, UAZAPI_URL]);
   });
 
@@ -140,7 +154,255 @@ describe('WhatsappService.sendText', () => {
     env.ZAPI_TOKEN = undefined;
     env.UAZAPI_TOKEN = undefined;
 
-    expect(await service.sendText('11999999999', 'oi')).toBe(false);
+    expect(await service.sendFromSystem('11999999999', 'oi')).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('baseUrlDosTenants', () => {
+  const original = { ...env };
+  afterEach(() => Object.assign(env, original));
+
+  it('cai para o servidor do sistema quando não há servidor separado', async () => {
+    env.UAZAPI_BASE_URL = 'https://sistema.example.com';
+    env.UAZAPI_TENANT_BASE_URL = undefined;
+    const { baseUrlDosTenants } = await import('./uazapi-admin.service');
+    expect(baseUrlDosTenants()).toBe('https://sistema.example.com');
+  });
+
+  it('usa o servidor das barbearias quando configurado', async () => {
+    env.UAZAPI_BASE_URL = 'https://sistema.example.com';
+    env.UAZAPI_TENANT_BASE_URL = 'https://lite.example.com/';
+    const { baseUrlDosTenants } = await import('./uazapi-admin.service');
+    // Barra final aparada: o caminho é concatenado direto.
+    expect(baseUrlDosTenants()).toBe('https://lite.example.com');
+  });
+});
+
+describe('WhatsappService.sendFromTenant', () => {
+  const original = { ...env };
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  /** Leitor de mentira: não toca no banco nem decifra nada. */
+  const leitorCom = (remetente: RemetenteUazapi | null): LeitorCredenciaisTenant => ({
+    paraTenant: async () => remetente,
+  });
+
+  const DA_BARBEARIA: RemetenteUazapi = {
+    baseUrl: 'https://uaz.example.com',
+    token: 'token-da-barbearia',
+  };
+
+  beforeEach(() => {
+    env.ZAPI_INSTANCE_ID = 'inst';
+    env.ZAPI_TOKEN = 'tok';
+    env.ZAPI_CLIENT_TOKEN = 'client';
+    env.UAZAPI_BASE_URL = 'https://uaz.example.com';
+    env.UAZAPI_TOKEN = 'token-do-sistema';
+
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    Object.assign(env, original);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Token enviado no header da n-ésima chamada — é ele que diz de QUAL número saiu. */
+  const tokenDaChamada = (i: number) =>
+    (fetchMock.mock.calls[i]?.[1] as RequestInit | undefined)?.headers as
+      | Record<string, string>
+      | undefined;
+
+  it('usa o número da barbearia quando ela tem instância conectada', async () => {
+    const service = new WhatsappService(leitorCom(DA_BARBEARIA), ledgerFake);
+    fetchMock.mockResolvedValueOnce(resposta(true));
+
+    expect(await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY')).toBe(true);
+
+    // Uma chamada só: não passa pela Z-API do sistema nem sonda status.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe(UAZAPI_URL);
+    expect(tokenDaChamada(0)?.token).toBe('token-da-barbearia');
+  });
+
+  it('sem instância própria, sai pelo número do sistema', async () => {
+    const service = new WhatsappService(leitorCom(null), ledgerFake);
+    fetchMock.mockResolvedValueOnce(status(true)).mockResolvedValueOnce(resposta(true));
+
+    expect(await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY')).toBe(true);
+    expect(urlsDe(fetchMock)).toEqual([STATUS_URL, ZAPI_URL]);
+  });
+
+  it('instância da barbearia fora do ar cai para o número do sistema', async () => {
+    // O lembrete importa mais que o remetente: cliente faltando por não ter sido
+    // avisado é pior que aviso vindo de um número que ele não reconhece.
+    const service = new WhatsappService(leitorCom(DA_BARBEARIA), ledgerFake);
+    fetchMock
+      .mockResolvedValueOnce(resposta(false, { error: 'disconnected' }))
+      .mockResolvedValueOnce(status(true))
+      .mockResolvedValueOnce(resposta(true));
+
+    expect(await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY')).toBe(true);
+    expect(tokenDaChamada(0)?.token).toBe('token-da-barbearia');
+    expect(urlsDe(fetchMock)).toEqual([UAZAPI_URL, STATUS_URL, ZAPI_URL]);
+  });
+
+  it('falha ao ler a credencial não engole a mensagem', async () => {
+    // Ex.: ENCRYPTION_KEY trocada e o decrypt estoura. O lembrete ainda tem que sair.
+    const service = new WhatsappService({
+      paraTenant: async () => {
+        throw new Error('decrypt falhou');
+      },
+    }, ledgerFake);
+    fetchMock.mockResolvedValueOnce(status(true)).mockResolvedValueOnce(resposta(true));
+
+    expect(await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY')).toBe(true);
+    expect(urlsDe(fetchMock)).toEqual([STATUS_URL, ZAPI_URL]);
+  });
+
+  it('barbearia em OUTRO servidor: envia para lá, o sistema continua no dele', async () => {
+    // O token da instância só vale no servidor onde ela foi criada. Se o envio
+    // da barbearia fosse para UAZAPI_BASE_URL com o token do servidor de
+    // tenants, daria "Invalid token." e o lembrete cairia no número do sistema
+    // toda vez — funcionando o suficiente para ninguém notar que quebrou.
+    env.UAZAPI_TENANT_BASE_URL = 'https://lite.example.com';
+
+    const service = new WhatsappService({
+      paraTenant: async () => ({
+        baseUrl: 'https://lite.example.com',
+        token: 'token-da-barbearia',
+      }),
+    }, ledgerFake);
+    fetchMock.mockResolvedValueOnce(resposta(true));
+
+    await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY');
+    expect(fetchMock.mock.calls[0][0]).toBe('https://lite.example.com/send/text');
+
+    // E o sistema segue no endereço dele.
+    fetchMock.mockResolvedValueOnce(status(true)).mockResolvedValueOnce(resposta(true));
+    await service.sendFromSystem('11999999999', 'oi');
+    expect(fetchMock.mock.calls[2][0]).toBe(ZAPI_URL);
+  });
+
+  it('normaliza o telefone também no caminho da barbearia', async () => {
+    const service = new WhatsappService(leitorCom(DA_BARBEARIA), ledgerFake);
+    fetchMock.mockResolvedValueOnce(resposta(true));
+
+    await service.sendFromTenant('t1', '(11) 99999-9999', 'oi', 'UTILITY');
+
+    const corpo = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+    expect(corpo.number).toBe('5511999999999');
+  });
+});
+
+describe('registro no ledger', () => {
+  const original = { ...env };
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  const DA_BARBEARIA = { baseUrl: 'https://uaz.example.com', token: 'token-da-barbearia' };
+  const leitorCom = (r: typeof DA_BARBEARIA | null) => ({ paraTenant: async () => r });
+
+  beforeEach(() => {
+    env.ZAPI_INSTANCE_ID = 'inst';
+    env.ZAPI_TOKEN = 'tok';
+    env.ZAPI_CLIENT_TOKEN = 'client';
+    env.UAZAPI_BASE_URL = 'https://uaz.example.com';
+    env.UAZAPI_TOKEN = 'token-do-sistema';
+    registrar.mockClear();
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    Object.assign(env, original);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('envio pela barbearia grava origem TENANT', async () => {
+    const service = new WhatsappService(leitorCom(DA_BARBEARIA), ledgerFake);
+    fetchMock.mockResolvedValueOnce(resposta(true));
+
+    await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY');
+
+    expect(registrar).toHaveBeenCalledTimes(1);
+    expect(registrar).toHaveBeenCalledWith({
+      tenantId: 't1',
+      categoria: 'UTILITY',
+      origem: 'TENANT',
+      enviada: true,
+    });
+  });
+
+  it('fallback grava UMA linha, com origem SYSTEM', async () => {
+    // O ponto do teste: a mensagem é uma só. Duas linhas inflariam o volume
+    // medido justamente nas barbearias com instância instável — e origem TENANT
+    // esconderia quem está caindo, que é o que se quer enxergar.
+    const service = new WhatsappService(leitorCom(DA_BARBEARIA), ledgerFake);
+    fetchMock
+      .mockResolvedValueOnce(resposta(false, { error: 'disconnected' }))
+      .mockResolvedValueOnce(status(true))
+      .mockResolvedValueOnce(resposta(true));
+
+    await service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY');
+
+    expect(registrar).toHaveBeenCalledTimes(1);
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ origem: 'SYSTEM', enviada: true }),
+    );
+  });
+
+  it('grava também o envio que FALHOU — volume que não saiu é o dado mais útil', async () => {
+    const service = new WhatsappService(leitorCom(null), ledgerFake);
+    env.ZAPI_TOKEN = undefined;
+    fetchMock.mockResolvedValueOnce(resposta(false, { error: 'nope' }));
+
+    await service.sendFromTenant('t1', '11999999999', 'oi', 'MARKETING');
+
+    expect(registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ categoria: 'MARKETING', enviada: false }),
+    );
+  });
+
+  it('falha do ledger NÃO derruba o envio', async () => {
+    // Ledger existe para medir; virar motivo de lembrete não entregue inverteria
+    // a prioridade.
+    registrar.mockRejectedValueOnce(new Error('banco fora do ar'));
+    const service = new WhatsappService(leitorCom(DA_BARBEARIA), ledgerFake);
+    fetchMock.mockResolvedValueOnce(resposta(true));
+
+    await expect(
+      service.sendFromTenant('t1', '11999999999', 'oi', 'UTILITY'),
+    ).resolves.toBe(true);
+  });
+
+  it('sendFromSystem sem tenant não grava — linha sem dono não mede nada', async () => {
+    const service = new WhatsappService(undefined, ledgerFake);
+    fetchMock.mockResolvedValueOnce(status(true)).mockResolvedValueOnce(resposta(true));
+
+    await service.sendFromSystem('11999999999', 'oi');
+
+    expect(registrar).not.toHaveBeenCalled();
+  });
+
+  it('sendFromSystem com tenant atribui o volume à barbearia (caso do PIN)', async () => {
+    const service = new WhatsappService(undefined, ledgerFake);
+    fetchMock.mockResolvedValueOnce(status(true)).mockResolvedValueOnce(resposta(true));
+
+    await service.sendFromSystem('11999999999', 'oi', { tenantId: 't1', categoria: 'UTILITY' });
+
+    expect(registrar).toHaveBeenCalledWith({
+      tenantId: 't1',
+      categoria: 'UTILITY',
+      origem: 'SYSTEM',
+      enviada: true,
+    });
   });
 });

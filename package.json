@@ -16,13 +16,15 @@
     "postinstall": "prisma generate",
     "prisma:generate": "prisma generate",
     "migrate:deploy": "prisma migrate deploy",
-    "seed": "npx tsx src/scripts/seed.ts"
+    "seed": "npx tsx src/scripts/seed.ts",
+    "whatsapp:resync": "npx tsx src/scripts/resync-whatsapp-webhooks.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "packageManager": "pnpm@10.24.0",
   "dependencies": {
+    "@anthropic-ai/sdk": "^0.123.0",
     "@aws-sdk/client-s3": "^3.1076.0",
     "@aws-sdk/s3-request-presigner": "^3.1076.0",
     "@fastify/cookie": "^11.0.2",

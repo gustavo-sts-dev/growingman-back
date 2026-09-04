@@ -38,6 +38,25 @@ function getKey(): Buffer {
   return createHash('sha256').update(raw).digest();
 }
 
+/**
+ * Impressão determinística de um segredo, para BUSCA — nunca para guardar no
+ * lugar do valor.
+ *
+ * Existe porque `encrypt` usa IV aleatório: cifrar o mesmo token duas vezes dá
+ * saídas diferentes, então não dá para achar um registro pelo ciphertext. O
+ * webhook da uazapi chega com o token da instância no corpo e precisa descobrir
+ * de qual barbearia é — com o hash indexado isso é uma consulta, sem decifrar a
+ * base inteira a cada evento.
+ *
+ * SHA-256 puro (sem sal) porque o valor de entrada é um token aleatório de alta
+ * entropia, não senha de usuário: não há dicionário para atacar, e o sal
+ * quebraria justamente a propriedade de que o mesmo token sempre dá o mesmo
+ * hash — que é o ponto.
+ */
+export function fingerprint(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
 export function encrypt(plaintext: string): string {
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv(ALGORITHM, getKey(), iv);
