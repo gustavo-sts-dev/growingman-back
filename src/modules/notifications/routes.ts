@@ -31,7 +31,11 @@ export async function zapiWebhookRoutes(app: FastifyInstance) {
   /**
    * Receptor dos webhooks da uazapi — o provedor de RESERVA. URL a cadastrar no
    * painel:
-   *   https://<api>/api/webhooks/uazapi/<UAZAPI_WEBHOOK_SECRET>
+   *   https://<api>/api/webhooks/uazapi/<segredo do servidor>
+   *
+   * Cada servidor uazapi tem o próprio segredo: UAZAPI_WEBHOOK_SECRET para o do
+   * número do sistema, UAZAPI_TENANT_WEBHOOK_SECRET para o das barbearias. Os
+   * dois caem nesta mesma rota, e o receptor aceita qualquer um dos dois.
    *
    * Cadastrar com `addUrlEvents: false`: com ele ligado a uazapi anexa
    * `/<evento>` à URL e a requisição não bate nesta rota. O corpo já traz

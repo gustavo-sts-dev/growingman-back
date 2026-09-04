@@ -23,6 +23,20 @@ const optionalString = z.preprocess(
   z.string().optional(),
 );
 
+/**
+ * Segredo opcional com tamanho mínimo.
+ *
+ * `z.string().min(24).optional()` NÃO cobre string vazia: `optional` só aceita
+ * ausência, então `CHAVE=` no .env falha o mínimo e derruba o boot inteiro — e
+ * chave declarada vazia é exatamente o que o .env.example instrui a ter. O
+ * preprocess trata vazio como ausente, como o `optionalString` acima.
+ */
+const optionalSecret = (min: number) =>
+  z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().min(min).optional(),
+  );
+
 const envSchema = z.object({
   PORT: z.coerce.number().default(3333),
   // SEC: JWT_SECRET deve ter pelo menos 32 caracteres para HMAC-SHA256 seguro.
@@ -81,7 +95,7 @@ const envSchema = z.object({
   // Segredo no CAMINHO do webhook da Z-API. Ela não assina o payload nem manda
   // header de autenticação, então a URL secreta é a única barreira possível.
   // Sem isto configurado, o endpoint responde 404 e não aceita nada.
-  ZAPI_WEBHOOK_SECRET: z.string().min(24).optional(),
+  ZAPI_WEBHOOK_SECRET: optionalSecret(24),
   // uazapi (WhatsApp) — provedor de RESERVA. Só é acionado quando a Z-API
   // falha ou não está configurada; ver `whatsapp.service.ts`. Um par: sem os
   // dois preenchidos o fallback fica desligado.
@@ -112,7 +126,15 @@ const envSchema = z.object({
   // barreira que não depende de nada que o provedor mande no corpo. Separado do
   // UAZAPI_TOKEN de propósito — aquele dá direito de ENVIAR mensagem, e URL
   // vaza fácil (log de proxy, referer). Sem isto, o endpoint responde 404.
-  UAZAPI_WEBHOOK_SECRET: z.string().min(24).optional(),
+  UAZAPI_WEBHOOK_SECRET: optionalSecret(24),
+  // Segredo do webhook do servidor DAS BARBEARIAS (o lite). Cada servidor uazapi
+  // tem o seu, então são dois: o de cima atende o número do sistema, este atende
+  // as instâncias das barbearias.
+  //
+  // Vazio = usa o de cima, que é o caso de quem roda tudo num servidor só. Os
+  // dois caem na MESMA rota: o receptor aceita qualquer um dos dois no caminho,
+  // e quem identifica de quem é o evento continua sendo o token no corpo.
+  UAZAPI_TENANT_WEBHOOK_SECRET: optionalSecret(24),
   // Chave da API da Anthropic, para o agente de atendimento. Sem ela o agente
   // não responde e o cliente recebe o fallback — link de agendamento e telefone
   // do barbeiro —, que é o mesmo caminho de quando a cota acaba.

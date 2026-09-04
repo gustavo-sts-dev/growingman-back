@@ -1,6 +1,6 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { env } from '../../config/env';
-import { segredoConfere } from './segredo-webhook';
+import { segredoConfere, algumSegredoConfere } from './segredo-webhook';
 import { prismaBase } from '../../shared/plugins/prisma';
 import { fingerprint } from '../../shared/utils/crypto';
 import { agentService } from '../ai/services/agent.service';
@@ -87,11 +87,13 @@ export class UazapiWebhookController {
     req: FastifyRequest<{ Params: { secret: string } }>,
     reply: FastifyReply,
   ) => {
-    const esperado = env.UAZAPI_WEBHOOK_SECRET;
-
-    // Sem segredo configurado o endpoint não existe. 404 e não 401: quem errar
-    // o segredo não deve nem descobrir que há um endpoint aqui.
-    if (!esperado || !segredoConfere(req.params.secret, esperado)) {
+    // Os DOIS servidores uazapi postam aqui, cada um com o segredo dele: o do
+    // número do sistema e o das instâncias das barbearias. Qual chegou não muda
+    // nada — quem identifica o evento é o token no corpo.
+    //
+    // Sem segredo nenhum configurado o endpoint não existe. 404 e não 401: quem
+    // errar o segredo não deve nem descobrir que há um endpoint aqui.
+    if (!algumSegredoConfere(req.params.secret)) {
       return reply.code(404).send({ message: 'Not found' });
     }
 

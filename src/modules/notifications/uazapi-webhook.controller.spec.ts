@@ -31,6 +31,7 @@ vi.mock('../../shared/plugins/prisma', () => ({
 vi.mock('../../config/env', () => ({
   env: {
     get UAZAPI_WEBHOOK_SECRET() { return process.env.__UAZAPI_SECRET; },
+    get UAZAPI_TENANT_WEBHOOK_SECRET() { return process.env.__UAZAPI_TENANT_SECRET; },
     get UAZAPI_TOKEN() { return process.env.__UAZAPI_TOKEN; },
   },
 }));
@@ -72,6 +73,7 @@ describe('UazapiWebhookController', () => {
   });
 
   afterEach(() => {
+    delete process.env.__UAZAPI_TENANT_SECRET;
     delete process.env.__UAZAPI_SECRET;
     delete process.env.__UAZAPI_TOKEN;
   });
@@ -412,6 +414,51 @@ describe('UazapiWebhookController', () => {
 
       expect(state.statusCode).toBe(200);
       expect(log.error).toHaveBeenCalled();
+    });
+  });
+
+  describe('dois servidores, dois segredos', () => {
+    const SEGREDO_TENANTS = 'segredo-do-servidor-das-barbearias';
+
+    it('aceita o segredo do servidor DAS BARBEARIAS', async () => {
+      // Cada servidor uazapi tem o seu, e os dois postam nesta mesma rota.
+      process.env.__UAZAPI_TENANT_SECRET = SEGREDO_TENANTS;
+      const { reply, state } = makeReply();
+      const { req } = makeReq(SEGREDO_TENANTS, { EventType: 'connection', connected: true });
+
+      await controller.receive(req, reply);
+
+      expect(state.statusCode).toBe(200);
+    });
+
+    it('continua aceitando o segredo do servidor do SISTEMA', async () => {
+      process.env.__UAZAPI_TENANT_SECRET = SEGREDO_TENANTS;
+      const { reply, state } = makeReply();
+      const { req } = makeReq(SEGREDO, { EventType: 'connection', connected: true });
+
+      await controller.receive(req, reply);
+
+      expect(state.statusCode).toBe(200);
+    });
+
+    it('recusa um segredo que não é nenhum dos dois', async () => {
+      process.env.__UAZAPI_TENANT_SECRET = SEGREDO_TENANTS;
+      const { reply, state } = makeReply();
+      const { req } = makeReq('segredo-que-ninguem-configurou-aqui', { EventType: 'connection' });
+
+      await controller.receive(req, reply);
+
+      expect(state.statusCode).toBe(404);
+    });
+
+    it('sem NENHUM segredo configurado, a rota não existe', async () => {
+      delete process.env.__UAZAPI_SECRET;
+      const { reply, state } = makeReply();
+      const { req } = makeReq(SEGREDO, { EventType: 'connection' });
+
+      await controller.receive(req, reply);
+
+      expect(state.statusCode).toBe(404);
     });
   });
 });

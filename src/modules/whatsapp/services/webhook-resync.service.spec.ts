@@ -10,6 +10,7 @@ vi.mock('../../../config/env', () => ({
   env: {
     get PUBLIC_API_URL() { return process.env.__PUBLIC_URL; },
     get UAZAPI_WEBHOOK_SECRET() { return process.env.__WH_SECRET; },
+    get UAZAPI_TENANT_WEBHOOK_SECRET() { return process.env.__WH_TENANT_SECRET; },
     get ENCRYPTION_KEY() { return 'chave-de-teste-qualquer'; },
   },
 }));
@@ -36,6 +37,7 @@ describe('WebhookResyncService', () => {
     vi.clearAllMocks();
     process.env.__PUBLIC_URL = 'https://api.growingman.com';
     process.env.__WH_SECRET = 'segredo-novo-com-tamanho-suficiente';
+    delete process.env.__WH_TENANT_SECRET;
     findMany.mockResolvedValue([]);
   });
 
@@ -119,5 +121,32 @@ describe('WebhookResyncService', () => {
 
     expect(r).toMatchObject({ total: 0, ok: 0, falhas: 0 });
     expect(uazapi.registrarWebhook).not.toHaveBeenCalled();
+  });
+
+  it('usa o segredo do servidor DAS BARBEARIAS quando ele existe', async () => {
+    // É nele que as instâncias vivem; apontá-las para o segredo do outro
+    // servidor daria 404 em todo evento.
+    process.env.__WH_TENANT_SECRET = 'segredo-do-lite-com-tamanho-suficiente';
+    findMany.mockResolvedValue([tenant('t1')]);
+    const uazapi = fakeUazapi();
+
+    await new WebhookResyncService(uazapi).executar(log);
+
+    expect(uazapi.registrarWebhook).toHaveBeenCalledWith(
+      'token-t1',
+      'https://api.growingman.com/api/webhooks/uazapi/segredo-do-lite-com-tamanho-suficiente',
+    );
+  });
+
+  it('cai para o segredo do sistema quando roda tudo num servidor só', async () => {
+    findMany.mockResolvedValue([tenant('t1')]);
+    const uazapi = fakeUazapi();
+
+    await new WebhookResyncService(uazapi).executar(log);
+
+    expect(uazapi.registrarWebhook).toHaveBeenCalledWith(
+      'token-t1',
+      'https://api.growingman.com/api/webhooks/uazapi/segredo-novo-com-tamanho-suficiente',
+    );
   });
 });

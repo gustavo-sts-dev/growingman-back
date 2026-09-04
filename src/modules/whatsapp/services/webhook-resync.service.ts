@@ -1,6 +1,7 @@
 import { prismaBase } from '../../../shared/plugins/prisma';
 import { decrypt } from '../../../shared/utils/crypto';
 import { env } from '../../../config/env';
+import { segredoWebhookTenants } from '../../notifications/segredo-webhook';
 import {
   uazapiAdminService,
   UazapiAdminService,
@@ -11,7 +12,7 @@ import {
  *
  * Existe por dois motivos, e o primeiro é o que dói:
  *
- * 1. ROTAÇÃO DO SEGREDO. A URL do webhook carrega UAZAPI_WEBHOOK_SECRET no
+ * 1. ROTAÇÃO DO SEGREDO. A URL carrega o segredo do servidor DAS BARBEARIAS no
  *    caminho e é gravada DENTRO da instância, no servidor da uazapi, no momento
  *    em que ela é criada. Trocar o segredo no nosso .env não avisa ninguém: as
  *    instâncias seguem postando para a URL antiga, que passa a devolver 404, e
@@ -63,8 +64,11 @@ export class WebhookResyncService {
    */
   private urlWebhook(): string | null {
     const base = (env.PUBLIC_API_URL || '').replace(/\/+$/, '');
-    if (!base || !env.UAZAPI_WEBHOOK_SECRET) return null;
-    return `${base}/api/webhooks/uazapi/${env.UAZAPI_WEBHOOK_SECRET}`;
+    // Segredo do servidor DAS BARBEARIAS: é nele que estas instâncias vivem, e
+    // cada servidor uazapi tem o seu.
+    const segredo = segredoWebhookTenants();
+    if (!base || !segredo) return null;
+    return `${base}/api/webhooks/uazapi/${segredo}`;
   }
 
   async executar(log: ResyncLogger): Promise<ResultadoResync> {
@@ -79,7 +83,7 @@ export class WebhookResyncService {
     if (!url) {
       // Sem isto reconfiguraríamos todas as instâncias para uma URL quebrada —
       // pior que não fazer nada, porque desfaz registros que estavam certos.
-      log.error({}, 'Resync abortado: PUBLIC_API_URL ou UAZAPI_WEBHOOK_SECRET ausente.');
+      log.error({}, 'Resync abortado: PUBLIC_API_URL ou UAZAPI_TENANT_WEBHOOK_SECRET ausente.');
       return vazio;
     }
 

@@ -2,6 +2,7 @@ import { prisma } from '../../../shared/plugins/prisma';
 import { encrypt, decrypt, fingerprint } from '../../../shared/utils/crypto';
 import { AppError } from '../../../shared/errors/AppError';
 import { env } from '../../../config/env';
+import { segredoWebhookTenants } from '../../notifications/segredo-webhook';
 import { aiQuotaService } from '../../ai/services/ai-quota.service';
 import {
   uazapiAdminService,
@@ -53,8 +54,11 @@ export class WhatsappConnectionService {
     const base = (env.PUBLIC_API_URL || '').replace(/\/+$/, '');
     // Em dev PUBLIC_API_URL é localhost, que a uazapi não alcança — daí o
     // registro do webhook ser best-effort e o painel também consultar status.
-    if (!base || !env.UAZAPI_WEBHOOK_SECRET) return null;
-    return `${base}/api/webhooks/uazapi/${env.UAZAPI_WEBHOOK_SECRET}`;
+    // Segredo do servidor DAS BARBEARIAS: é nele que estas instâncias vivem, e
+    // cada servidor uazapi tem o seu.
+    const segredo = segredoWebhookTenants();
+    if (!base || !segredo) return null;
+    return `${base}/api/webhooks/uazapi/${segredo}`;
   }
 
   /**
@@ -192,7 +196,7 @@ export class WhatsappConnectionService {
           .catch((erro) => console.error('[WhatsApp] Falha ao registrar webhook:', erro));
       } else {
         console.warn(
-          '[WhatsApp] PUBLIC_API_URL ou UAZAPI_WEBHOOK_SECRET ausente: instância criada sem webhook.',
+          '[WhatsApp] PUBLIC_API_URL ou UAZAPI_TENANT_WEBHOOK_SECRET ausente: instância criada sem webhook.',
         );
       }
     }
