@@ -199,6 +199,13 @@ model Tenant {
   /// (instance/init + instance/connect + webhook) entrar. Enquanto isso, o que
   /// decide se a barbearia tem número próprio é wa_instance_token estar preenchido.
   whatsapp_session_status   String    @default("DISCONNECTED") @db.VarChar(50)
+  /// A barbearia contratou o add-on de WhatsApp próprio?
+  ///
+  /// Trava de cobrança, não de capacidade: sem isto qualquer barbearia clicaria
+  /// em "conectar" e ocuparia uma vaga do plano do servidor sem ter pago. É lida
+  /// no momento do ENVIO também — parar de pagar devolve as mensagens ao número
+  /// do sistema, sem ninguém precisar desconectar nada na mão.
+  wa_addon_enabled          Boolean   @default(false)
   /// Quantas CONVERSAS de IA por mês o plano da barbearia inclui. 0 = agente
   /// desligado. A unidade é conversa, não agendamento: o agente responde quem
   /// mandar mensagem, e a maioria das conversas não vira agendamento — cobrar

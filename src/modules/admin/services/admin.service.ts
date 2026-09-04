@@ -89,6 +89,24 @@ export class AdminService {
    * dona da barbearia. Deixar a própria barbearia editar seria deixá-la escolher
    * o quanto consumir da conta de outra pessoa.
    */
+  /**
+   * Liga ou desliga o add-on de WhatsApp próprio.
+   *
+   * Desligar NÃO apaga a instância: ela continua no servidor e o token no banco,
+   * então religar volta a funcionar sem novo pareamento. O efeito imediato é que
+   * as mensagens voltam a sair pelo número do sistema, porque a leitura de
+   * credencial confere esta flag a cada envio.
+   */
+  async setWhatsappAddon(tenantId: string, enabled: boolean) {
+    const atualizados = await prismaBase.tenant.updateMany({
+      where: { id: tenantId },
+      data: { wa_addon_enabled: enabled },
+    });
+    if (atualizados.count === 0) throw new AppError('Barbearia não encontrada', 404);
+
+    return { tenantId, wa_addon_enabled: enabled };
+  }
+
   async setAiQuota(tenantId: string, quota: number) {
     const atualizados = await prismaBase.tenant.updateMany({
       where: { id: tenantId },

@@ -25,6 +25,7 @@ import { prismaBase } from './shared/plugins/prisma';
 import { zapiWebhookRoutes } from './modules/notifications/routes';
 import { pushRoutes } from './modules/push/routes';
 import { whatsappRoutes } from './modules/whatsapp/routes';
+import { aiRoutes } from './modules/ai/routes';
 import { jsonBodyParser } from './shared/plugins/json-body-parser';
 
 export const app = fastify({
@@ -200,6 +201,7 @@ app.register(crmRoutes, { prefix: '/api/crm' });
 app.register(uploadRoutes, { prefix: '/api/uploads' });
 app.register(pushRoutes, { prefix: '/api/push' });
 app.register(whatsappRoutes, { prefix: '/api/whatsapp' });
+app.register(aiRoutes, { prefix: '/api/ai' });
 app.register(mpOAuthRoutes, { prefix: '/api/payments/mp' });
 // Sem prefixo: o callback do MP também atende em /mp-callback (URL curta, para
 // caber no campo de redirect URI do painel do Mercado Pago).

@@ -73,9 +73,15 @@ export class LeitorCredenciaisPrisma implements LeitorCredenciaisTenant {
     // modelo ganhasse a coluna um dia, o lembrete quebraria no worker.
     const tenant = await prismaBase.tenant.findUnique({
       where: { id: tenantId },
-      select: { wa_instance_token: true },
+      select: { wa_instance_token: true, wa_addon_enabled: true },
     });
     if (!tenant?.wa_instance_token) return null;
+
+    // Trava de cobrança lida no ENVIO, e não só na tela de conectar: parar de
+    // pagar devolve as mensagens ao número do sistema sozinho, sem ninguém
+    // precisar desconectar a instância na mão. A instância continua existindo —
+    // religar o add-on volta a usá-la sem novo pareamento.
+    if (!tenant.wa_addon_enabled) return null;
 
     return { baseUrl, token: decrypt(tenant.wa_instance_token) };
   }

@@ -14,6 +14,15 @@ class AdminController {
     return reply.send(await adminService.listTenants());
   };
 
+  setWhatsappAddon = async (
+    req: FastifyRequest<{ Params: { tenantId: string }; Body: { enabled: boolean } }>,
+    reply: FastifyReply,
+  ) => {
+    return reply.send(
+      await adminService.setWhatsappAddon(req.params.tenantId, req.body.enabled),
+    );
+  };
+
   setAiQuota = async (
     req: FastifyRequest<{ Params: { tenantId: string }; Body: { quota: number } }>,
     reply: FastifyReply,

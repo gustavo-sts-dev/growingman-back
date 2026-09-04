@@ -406,3 +406,50 @@ describe('registro no ledger', () => {
     });
   });
 });
+
+describe('LeitorCredenciaisPrisma — trava de cobrança no envio', () => {
+  const original = { ...env };
+
+  beforeEach(() => {
+    env.UAZAPI_BASE_URL = 'https://uaz.example.com';
+    env.UAZAPI_TENANT_BASE_URL = undefined;
+  });
+  afterEach(() => {
+    Object.assign(env, original);
+    vi.resetModules();
+  });
+
+  /** Monta o leitor com um tenant de mentira, sem tocar no banco. */
+  async function leitorCom(tenant: Record<string, unknown> | null) {
+    vi.resetModules();
+    vi.doMock('../plugins/prisma', () => ({
+      prismaBase: { tenant: { findUnique: async () => tenant } },
+    }));
+    const { LeitorCredenciaisPrisma } = await import('./whatsapp.service');
+    return new LeitorCredenciaisPrisma();
+  }
+
+  it('add-on LIGADO devolve as credenciais da barbearia', async () => {
+    const { encrypt } = await import('../utils/crypto');
+    const leitor = await leitorCom({
+      wa_instance_token: encrypt('token-da-barbearia'),
+      wa_addon_enabled: true,
+    });
+
+    await expect(leitor.paraTenant('t1')).resolves.toMatchObject({
+      token: 'token-da-barbearia',
+    });
+  });
+
+  it('add-on DESLIGADO devolve null — as mensagens voltam ao número do sistema', async () => {
+    // A trava vale no ENVIO, não só na tela de conectar: parar de pagar reverte
+    // sozinho, sem ninguém precisar desconectar a instância na mão.
+    const { encrypt } = await import('../utils/crypto');
+    const leitor = await leitorCom({
+      wa_instance_token: encrypt('token-da-barbearia'),
+      wa_addon_enabled: false,
+    });
+
+    await expect(leitor.paraTenant('t1')).resolves.toBeNull();
+  });
+});

@@ -75,6 +75,7 @@ export class WhatsappConnectionService {
         wa_instance_id: true,
         wa_instance_token: true,
         wa_number: true,
+        wa_addon_enabled: true,
       },
     });
     if (!tenant) throw new AppError('Barbearia não encontrada', 404);
@@ -92,6 +93,15 @@ export class WhatsappConnectionService {
     }
 
     const [tenant, ia] = await Promise.all([this.tenantDe(tenantId), this.estadoIa(tenantId)]);
+
+    // Quem tem instância continua vendo o cartão mesmo com o add-on desligado —
+    // é como consegue desconectar. Esconder deixaria a barbearia presa a uma
+    // instância que ela não vê e não usa.
+    const disponivel = tenant.wa_addon_enabled || !!tenant.wa_instance_token;
+    if (!disponivel) {
+      return { provisionado: false, conectado: false, numero: null, disponivel: false, ia };
+    }
+
     if (!tenant.wa_instance_token) {
       return { provisionado: false, conectado: false, numero: null, disponivel: true, ia };
     }
@@ -136,6 +146,16 @@ export class WhatsappConnectionService {
     }
 
     const tenant = await this.tenantDe(tenantId);
+
+    // 403 e não 503: não é o servidor que está fora, é esta barbearia que não
+    // contratou. A mensagem precisa dizer isso, senão vira chamado de suporte.
+    if (!tenant.wa_addon_enabled) {
+      throw new AppError(
+        'O WhatsApp próprio não está incluído no seu plano. Fale com o suporte para ativar.',
+        403,
+      );
+    }
+
     let tokenInstancia = tenant.wa_instance_token
       ? decrypt(tenant.wa_instance_token)
       : null;

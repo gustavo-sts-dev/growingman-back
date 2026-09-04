@@ -43,6 +43,7 @@ const SEM_INSTANCIA = {
   wa_instance_id: null,
   wa_instance_token: null,
   wa_number: null,
+  wa_addon_enabled: true,
 };
 
 describe('WhatsappConnectionService', () => {
@@ -224,6 +225,44 @@ describe('WhatsappConnectionService', () => {
       await new WhatsappConnectionService(uazapi).desconectar('t1');
       expect(update).not.toHaveBeenCalled();
       expect(uazapi.desconectar).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('trava de cobrança do add-on', () => {
+    it('barbearia sem o add-on não consegue conectar — 403, não 503', async () => {
+      // Sem isto qualquer barbearia clicaria em conectar e ocuparia uma vaga do
+      // plano do servidor sem ter pago. 403 porque não é o servidor que está
+      // fora: é esta barbearia que não contratou.
+      findUnique.mockResolvedValue({ ...SEM_INSTANCIA, wa_addon_enabled: false });
+      const uazapi = fakeUazapi();
+
+      const erro = await new WhatsappConnectionService(uazapi).conectar('t1').catch((e) => e);
+
+      expect(erro.statusCode).toBe(403);
+      expect(uazapi.criarInstancia).not.toHaveBeenCalled();
+    });
+
+    it('sem o add-on e sem instância, o cartão nem aparece', async () => {
+      findUnique.mockResolvedValue({ ...SEM_INSTANCIA, wa_addon_enabled: false });
+
+      await expect(
+        new WhatsappConnectionService(fakeUazapi()).status('t1'),
+      ).resolves.toMatchObject({ disponivel: false });
+    });
+
+    it('quem JÁ tem instância continua vendo o cartão mesmo com o add-on desligado', async () => {
+      // É como ela consegue desconectar. Esconder deixaria a barbearia presa a
+      // uma instância que ela não vê e não usa.
+      findUnique.mockResolvedValue({
+        ...SEM_INSTANCIA,
+        wa_addon_enabled: false,
+        wa_instance_token: (await import('../../../shared/utils/crypto')).encrypt('tok'),
+        wa_number: '5511988887777',
+      });
+
+      await expect(
+        new WhatsappConnectionService(fakeUazapi()).status('t1'),
+      ).resolves.toMatchObject({ disponivel: true, provisionado: true });
     });
   });
 });
