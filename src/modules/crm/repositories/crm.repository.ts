@@ -34,11 +34,24 @@ export interface ICrmRepository {
   updateClient(tenantId: string, clientId: string, data: UpdateClientData): Promise<boolean>;
   /** Outro cliente DESTE tenant já usa este telefone? */
   phoneTakenByOther(tenantId: string, clientId: string, phone: string): Promise<boolean>;
+  /** Quantos agendamentos deste tenant apontam para o cliente. */
+  countBookings(tenantId: string, clientId: string): Promise<number>;
+  /** Apaga a linha do cliente. @returns `false` se não existia neste tenant. */
+  deleteClient(tenantId: string, clientId: string): Promise<boolean>;
+  /** Descaracteriza o cadastro, mantendo a linha. @returns `false` se não existia. */
+  anonymizeClient(tenantId: string, clientId: string): Promise<boolean>;
 }
 
 export class PrismaCrmRepository implements ICrmRepository {
   async listClients(tenantId: string, skip: number, take: number): Promise<Paginated<CrmClientRow>> {
-    const where = { tenant_id: tenantId, role: 'CLIENT' as const };
+    // Anonimizados ficam fora da lista: a linha só continua existindo para o
+    // histórico dos agendamentos não perder a referência. Quem opera o balcão
+    // não tem o que fazer com um cadastro sem nome nem telefone.
+    const where = {
+      tenant_id: tenantId,
+      role: 'CLIENT' as const,
+      lgpd_anonymized_at: null,
+    };
 
     const [rows, total] = await Promise.all([
       prisma.user.findMany({
@@ -111,6 +124,60 @@ export class PrismaCrmRepository implements ICrmRepository {
       select: { id: true },
     });
     return outro !== null;
+  }
+
+  async countBookings(tenantId: string, clientId: string): Promise<number> {
+    return prisma.booking.count({ where: { tenant_id: tenantId, client_id: clientId } });
+  }
+
+  /**
+   * SEC: mesmo `where` composto do update — dentro do tenant E com papel CLIENT.
+   * Sem o `role`, um id de barbeiro ou do próprio dono passaria por aqui e a
+   * tela de CRM viraria um jeito de apagar a conta da barbearia.
+   *
+   * As inscrições Web Push somem por cascata (PushSubscription.user).
+   */
+  async deleteClient(tenantId: string, clientId: string): Promise<boolean> {
+    const { count } = await prisma.user.deleteMany({
+      where: { id: clientId, tenant_id: tenantId, role: 'CLIENT' },
+    });
+    return count > 0;
+  }
+
+  /**
+   * Descaracteriza o cadastro preservando a linha (LGPD Art. 18, VI): os
+   * agendamentos continuam apontando para ela, então o financeiro que a lei
+   * fiscal manda guardar não perde o vínculo.
+   *
+   * `phone` e `email` viram NULL — não string vazia — porque ambos são únicos
+   * (@@unique([tenant_id, phone]) e email @unique) e o Postgres não considera
+   * NULLs iguais: dois clientes anonimizados colidiriam com ''.
+   *
+   * `password_hash` cai junto e as inscrições push são removidas na mesma
+   * transação: um cadastro anonimizado que ainda faz login e ainda recebe
+   * notificação não foi removido de verdade.
+   */
+  async anonymizeClient(tenantId: string, clientId: string): Promise<boolean> {
+    const [{ count }] = await prisma.$transaction([
+      prisma.user.updateMany({
+        where: { id: clientId, tenant_id: tenantId, role: 'CLIENT' },
+        data: {
+          name: 'Cliente removido',
+          phone: null,
+          email: null,
+          password_hash: null,
+          lgpd_anonymized_at: new Date(),
+        },
+      }),
+      // O mesmo filtro de papel do updateMany, repetido de propósito: os dois
+      // statements da transação rodam incondicionalmente, então sem `user.role`
+      // aqui um id de barbeiro perderia as inscrições push mesmo com o
+      // updateMany acima acertando zero linhas.
+      prisma.pushSubscription.deleteMany({
+        where: { user_id: clientId, tenant_id: tenantId, user: { role: 'CLIENT' } },
+      }),
+    ]);
+    return count > 0;
   }
 }
 

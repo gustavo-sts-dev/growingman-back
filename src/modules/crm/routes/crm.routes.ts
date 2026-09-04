@@ -37,4 +37,23 @@ export async function crmRoutes(app: FastifyInstance) {
       security: [{ bearerAuth: [] }]
     }
   }, crmController.updateClient as any);
+
+  // Só TENANT_ADMIN: editar um cadastro errado é rotina de balcão, remover é
+  // irreversível para quem não tem histórico. Mesmo critério do DELETE de
+  // serviços. Rate limit menor pelo mesmo motivo.
+  app.delete('/clients/:clientId', {
+    onRequest: [app.authenticate, app.authorize(['TENANT_ADMIN'])],
+    config: {
+      rateLimit: {
+        max: 20,
+        timeWindow: '1 minute'
+      }
+    },
+    schema: {
+      tags: ['CRM'],
+      summary: 'Delete a client (anonymizes when there is booking history)',
+      params: clientIdParamSchema,
+      security: [{ bearerAuth: [] }]
+    }
+  }, crmController.deleteClient as any);
 }

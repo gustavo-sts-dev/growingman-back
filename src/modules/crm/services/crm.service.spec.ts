@@ -28,6 +28,27 @@ class InMemoryCrmRepository implements ICrmRepository {
   async phoneTakenByOther(_tenantId: string, _clientId: string, phone: string) {
     return this.telefonesDeOutros.has(phone);
   }
+
+  agendamentosPorCliente = new Map<string, number>();
+  apagados: string[] = [];
+  anonimizados: string[] = [];
+
+  async countBookings(_tenantId: string, clientId: string) {
+    return this.agendamentosPorCliente.get(clientId) ?? 0;
+  }
+
+  async deleteClient(_tenantId: string, clientId: string) {
+    if (!this.clients.some((c) => c.id === clientId)) return false;
+    this.clients = this.clients.filter((c) => c.id !== clientId);
+    this.apagados.push(clientId);
+    return true;
+  }
+
+  async anonymizeClient(_tenantId: string, clientId: string) {
+    if (!this.clients.some((c) => c.id === clientId)) return false;
+    this.anonimizados.push(clientId);
+    return true;
+  }
 }
 
 function makeClient(over: Partial<CrmClientRow> = {}): CrmClientRow {
@@ -133,6 +154,43 @@ describe('CrmService (repositório em memória — sem Prisma)', () => {
       await expect(
         service.updateClient('t1', 'fantasma', { name: 'Ana', phone: null, email: null }),
       ).rejects.toMatchObject({ statusCode: 404 });
+    });
+  });
+
+  describe('deleteClient', () => {
+    beforeEach(() => {
+      repo.clients = [makeClient({ id: 'c1' })];
+    });
+
+    it('apaga de verdade o cliente que nunca teve agendamento', async () => {
+      await expect(service.deleteClient('t1', 'c1')).resolves.toEqual({ anonymized: false });
+      expect(repo.apagados).toEqual(['c1']);
+      expect(repo.anonimizados).toEqual([]);
+    });
+
+    it('anonimiza (não apaga) quem já tem histórico', async () => {
+      // Booking.client_id é ON DELETE SET NULL: apagar não quebraria o banco,
+      // deixaria o atendimento órfão no relatório. Por isso a linha sobrevive.
+      repo.agendamentosPorCliente.set('c1', 3);
+      await expect(service.deleteClient('t1', 'c1')).resolves.toEqual({ anonymized: true });
+      expect(repo.anonimizados).toEqual(['c1']);
+      expect(repo.apagados).toEqual([]);
+    });
+
+    it('404 quando o id não existe neste tenant, sem apagar nada', async () => {
+      await expect(service.deleteClient('t1', 'fantasma')).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      expect(repo.apagados).toEqual([]);
+      expect(repo.anonimizados).toEqual([]);
+    });
+
+    it('404 também quando o id existe mas só tem histórico (id de outro tenant)', async () => {
+      repo.agendamentosPorCliente.set('fantasma', 5);
+      await expect(service.deleteClient('t1', 'fantasma')).rejects.toMatchObject({
+        statusCode: 404,
+      });
+      expect(repo.anonimizados).toEqual([]);
     });
   });
 });

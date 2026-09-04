@@ -45,6 +45,20 @@ export class CrmController {
 
     return reply.send(cliente);
   }
+
+  async deleteClient(
+    req: FastifyRequest<{ Params: { clientId: string } }>,
+    reply: FastifyReply,
+  ) {
+    // SEC: idem updateClient — o tenant sai do token, nunca da URL.
+    const tenantId = requireTenantId(req);
+
+    const { anonymized } = await crmService.deleteClient(tenantId, req.params.clientId);
+
+    // 200 com o desfecho, e não 204: a UI precisa saber se o cadastro sumiu ou
+    // se foi preservado anonimizado para dizer a coisa certa ao usuário.
+    return reply.send({ anonymized });
+  }
 }
 
 export const crmController = new CrmController();
