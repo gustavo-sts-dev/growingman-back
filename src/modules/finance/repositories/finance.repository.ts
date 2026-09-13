@@ -131,15 +131,27 @@ export class PrismaFinanceRepository implements IFinanceRepository {
     return barber !== null;
   }
 
-  private buildTransactionData(data: CreateTransactionData): Prisma.TransactionCreateInput {
+  /**
+   * Payload na forma ESCALAR (`tenant_id`), e não de relação (`tenant: { connect }`).
+   *
+   * Não é gosto: a extensão de isolamento (`shared/plugins/prisma.ts`) injeta
+   * `tenant_id` em toda escrita que não o traga, e o Prisma recusa um create com
+   * as duas formas juntas — "Unknown argument `tenant_id`". Era o único create do
+   * código na forma de relação, e o lançamento manual (despesa, receita, vale,
+   * pagamento de comissão) quebrou quando a extensão passou a escopar `create`.
+   *
+   * Na forma escalar a extensão também consegue fazer o trabalho dela: só dá para
+   * conferir que o tenant gravado é o da requisição se ele estiver no payload.
+   */
+  private buildTransactionData(data: CreateTransactionData): Prisma.TransactionUncheckedCreateInput {
     return {
-      tenant: { connect: { id: data.tenantId } },
+      tenant_id: data.tenantId,
       type: data.type as never,
       amount: data.amount,
       payment_method: data.paymentMethod as never,
       description: data.description,
-      ...(data.cashRegisterId ? { cash_register: { connect: { id: data.cashRegisterId } } } : {}),
-      ...(data.barberProfileId ? { barber_profile: { connect: { id: data.barberProfileId } } } : {}),
+      cash_register_id: data.cashRegisterId ?? null,
+      barber_profile_id: data.barberProfileId ?? null,
     };
   }
 
