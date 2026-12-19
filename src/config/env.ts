@@ -47,6 +47,12 @@ const envSchema = z.object({
   DATABASE_URL: z
     .string()
     .url("DATABASE_URL deve ser uma URL de conexão válida"),
+  // URL com pooler para o runtime (ex.: Prisma Postgres na Vercel). Quando
+  // definida, o pool de conexões a prioriza sobre DATABASE_URL.
+  DATABASE_URL_POOLED: z.preprocess(
+    (value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().url("DATABASE_URL_POOLED deve ser uma URL de conexão válida").optional(),
+  ),
   RESEND_API_KEY: z.string().optional().default("re_123456789"),
   RESEND_FROM_EMAIL: z.string().optional().default("onboarding@resend.dev"),
   // URL base do frontend (Next). Usada para montar links em e-mails, ex.: reset de senha.

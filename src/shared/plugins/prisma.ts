@@ -10,7 +10,7 @@ export const tenantStorage = new AsyncLocalStorage<{ tenantId: string }>();
 
 const isVercel = Boolean(process.env.VERCEL);
 const pool = new Pool({
-  connectionString: env.DATABASE_URL,
+  connectionString: env.DATABASE_URL_POOLED ?? env.DATABASE_URL,
   max: isVercel ? 5 : 10,
   idleTimeoutMillis: isVercel ? 20_000 : 30_000,
   connectionTimeoutMillis: 10_000,

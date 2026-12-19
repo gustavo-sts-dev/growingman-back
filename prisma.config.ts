@@ -9,6 +9,8 @@ export default defineConfig({
     path: "prisma/migrations",
   },
   datasource: {
-    url: process.env["DATABASE_URL"],
+    // Migrations precisam de conexão direta (sem PgBouncer): Neon injeta
+    // DATABASE_URL_UNPOOLED; Prisma Postgres e Render já usam DATABASE_URL direta.
+    url: process.env["DATABASE_URL_UNPOOLED"] || process.env["DATABASE_URL"],
   },
 });
