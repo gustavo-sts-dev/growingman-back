@@ -23,7 +23,7 @@ import { referralService } from '../services/referral.service';
  */
 const SWEEP_INTERVAL_MS = 60 * 60 * 1000;
 
-type SweepLogger = {
+export type SweepLogger = {
   info: (obj: unknown, msg?: string) => void;
   warn: (obj: unknown, msg?: string) => void;
   error: (obj: unknown, msg?: string) => void;
@@ -31,36 +31,45 @@ type SweepLogger = {
 
 let timer: NodeJS.Timeout | null = null;
 
+/**
+ * Executa uma passagem da varredura (suspensão por inadimplência + vencimento
+ * de descontos de indicação). Idempotente — pode rodar em qualquer scheduler
+ * (intervalo local em `server.ts` ou Vercel Schedules em `api/schedules/`).
+ */
+export async function runSubscriptionSweep(log: SweepLogger): Promise<void> {
+  const suspensos = await subscriptionService.suspendExpired();
+  if (suspensos.length > 0) {
+    log.info(
+      { count: suspensos.length, tenantIds: suspensos },
+      'Barbearias suspensas por inadimplência.',
+    );
+  }
+
+  // Descontos de indicação que venceram, e a fila que entra no lugar deles.
+  //
+  // Mesma justificativa da suspensão: o fim dos 3 meses é tempo passando, não
+  // evento de ninguém. Sem esta passagem, um desconto expirado continuaria
+  // valendo para sempre e a fila jamais andaria.
+  const reajustados = await referralService.sweepDiscounts();
+  for (const tenantId of reajustados) {
+    // A mensalidade mudou: precisa chegar ao Asaas, senão a barbearia segue
+    // sendo cobrada pelo valor com desconto que já expirou.
+    await subscriptionService.syncValue(tenantId, log);
+  }
+  if (reajustados.length > 0) {
+    log.info(
+      { count: reajustados.length, tenantIds: reajustados },
+      'Descontos de indicação reavaliados.',
+    );
+  }
+}
+
 async function sweep(log: SweepLogger) {
   try {
-    const suspensos = await subscriptionService.suspendExpired();
-    if (suspensos.length > 0) {
-      log.info(
-        { count: suspensos.length, tenantIds: suspensos },
-        'Barbearias suspensas por inadimplência.',
-      );
-    }
-
-    // Descontos de indicação que venceram, e a fila que entra no lugar deles.
-    //
-    // Mesma justificativa da suspensão: o fim dos 3 meses é tempo passando, não
-    // evento de ninguém. Sem esta passagem, um desconto expirado continuaria
-    // valendo para sempre e a fila jamais andaria.
-    const reajustados = await referralService.sweepDiscounts();
-    for (const tenantId of reajustados) {
-      // A mensalidade mudou: precisa chegar ao Asaas, senão a barbearia segue
-      // sendo cobrada pelo valor com desconto que já expirou.
-      await subscriptionService.syncValue(tenantId, log);
-    }
-    if (reajustados.length > 0) {
-      log.info(
-        { count: reajustados.length, tenantIds: reajustados },
-        'Descontos de indicação reavaliados.',
-      );
-    }
+    await runSubscriptionSweep(log);
   } catch (error) {
-    // Nunca deixa escapar: uma exceção aqui viraria unhandledRejection e, pelo
-    // handler do server.ts, derrubaria a API inteira por causa de uma varredura.
+    // Nunca deixa escapar no processo persistente: uma exceção aqui viraria
+    // unhandledRejection e, pelo handler do server.ts, derrubaria a API inteira.
     log.error({ err: error }, 'Falha na varredura de assinaturas vencidas.');
   }
 }

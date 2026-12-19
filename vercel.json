@@ -1,21 +1,31 @@
 {
-  "version": 2,
-  "builds": [
-    {
-      "src": "api/index.ts",
-      "use": "@vercel/node",
-      "config": {
-        "includeFiles": ["tsconfig.json"]
-      }
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "fluid": true,
+  "regions": ["gru1"],
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 60
+    },
+    "api/schedules/subscription-sweep.ts": {
+      "maxDuration": 60,
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
     }
-  ],
-  "routes": [
-    {
-      "src": "/(.*)",
-      "dest": "api/index.ts"
+  },
+  "schedules": {
+    "subscription-sweep": {
+      "schedule": "0 * * * *",
+      "timezone": "America/Sao_Paulo",
+      "function": "api/schedules/subscription-sweep"
     }
-  ],
-  "env": {
-    "NODE_ENV": "production"
-  }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/schedules/).*)",
+      "destination": "/api/index"
+    }
+  ]
 }

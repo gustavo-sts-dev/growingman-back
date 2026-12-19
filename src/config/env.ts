@@ -218,6 +218,9 @@ const _env = envSchema.safeParse(process.env);
 
 if (!_env.success) {
   console.error("❌ Invalid environment variables", _env.error.format());
+  if (process.env.VERCEL) {
+    throw new Error("Invalid environment variables");
+  }
   process.exit(1);
 }
 

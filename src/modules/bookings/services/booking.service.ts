@@ -35,6 +35,7 @@ import {
   notifyBookingCreated,
   notifyBookingCancelledByClient,
 } from "../../push/booking-push";
+import { runInBackground } from "../../../shared/utils/background";
 
 // V1-S6 / LAN-B5: fonte ÚNICA da noção de "ocupado" na agenda de um barbeiro num dia.
 // Um intervalo ocupado é expresso em MINUTOS DO DIA no fuso da barbearia
@@ -561,9 +562,9 @@ export class BookingService {
       startTime,
     });
 
-    // Push para a EQUIPE (barbeiro do horário + admins). `void`: best-effort,
-    // não bloqueia a resposta nem quebra o agendamento — a função engole falhas.
-    void notifyBookingCreated(booking.id, tenantId);
+    // Push para a EQUIPE (barbeiro do horário + admins). Best-effort: não
+    // bloqueia a resposta nem quebra o agendamento; na Vercel usa `waitUntil`.
+    runInBackground(notifyBookingCreated(booking.id, tenantId));
 
     // Reservar não cobra: o pagamento nasce somente no fechamento do atendimento.
     return { booking, payment: null };
@@ -621,8 +622,8 @@ export class BookingService {
 
     // Push para a equipe. Fica AQUI, e não no genérico `updateStatus`, porque
     // quem cancela é o cliente — cancelamento feito no painel não deve avisar
-    // quem o fez. `void`: best-effort, não afeta a resposta ao cliente.
-    void notifyBookingCancelledByClient(bookingId, tenantId);
+    // quem o fez. Best-effort: na Vercel usa `waitUntil` após a resposta.
+    runInBackground(notifyBookingCancelledByClient(bookingId, tenantId));
 
     return result;
   }

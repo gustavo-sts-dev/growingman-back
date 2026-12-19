@@ -2,12 +2,25 @@ import 'dotenv/config';
 import { Pool } from 'pg';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Prisma, PrismaClient } from '@prisma/client';
+import { attachDatabasePool } from '@vercel/functions';
 import { AsyncLocalStorage } from 'async_hooks';
 import { env } from '../../config/env';
 
 export const tenantStorage = new AsyncLocalStorage<{ tenantId: string }>();
 
-const pool = new Pool({ connectionString: env.DATABASE_URL });
+const isVercel = Boolean(process.env.VERCEL);
+const pool = new Pool({
+  connectionString: env.DATABASE_URL,
+  max: isVercel ? 5 : 10,
+  idleTimeoutMillis: isVercel ? 20_000 : 30_000,
+  connectionTimeoutMillis: 10_000,
+});
+
+// Garante drenagem de conexões ociosas antes do congelamento da instância na Vercel.
+if (isVercel) {
+  attachDatabasePool(pool);
+}
+
 const adapter = new PrismaPg(pool);
 
 /**

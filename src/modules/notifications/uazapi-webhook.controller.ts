@@ -5,6 +5,7 @@ import { prismaBase } from '../../shared/plugins/prisma';
 import { fingerprint } from '../../shared/utils/crypto';
 import { agentService } from '../ai/services/agent.service';
 import { whatsappService } from '../../shared/services/whatsapp.service';
+import { runInBackground } from '../../shared/utils/background';
 
 /**
  * Receptor dos webhooks da uazapi (WhatsApp) — o provedor de RESERVA da Z-API.
@@ -190,9 +191,17 @@ export class UazapiWebhookController {
         if (!recebida) break;
 
         // Solto de propósito: a uazapi reenvia o evento quando a resposta não é
-        // 2xx, e o agente leva segundos. Segurar aqui geraria reentrega e o
-        // cliente receberia a mesma resposta duas vezes.
-        void atenderMensagem(tenantDoEvento.id, recebida.de, recebida.texto, req.log);
+        // 2xx, e o agente leva segundos. Na Vercel, `runInBackground` registra
+        // a Promise com `waitUntil` para o runtime não congelar antes da resposta.
+        runInBackground(
+          atenderMensagem(tenantDoEvento.id, recebida.de, recebida.texto, req.log),
+          (error) => {
+            req.log.error(
+              { err: error },
+              'Falha inesperada no atendimento assíncrono do webhook uazapi.',
+            );
+          },
+        );
         break;
       }
 
